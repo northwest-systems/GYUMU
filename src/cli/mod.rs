@@ -36,6 +36,15 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// View and edit settings in a local browser
+    Ui {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 8770)]
+        port: u16,
+        #[arg(long)]
+        open: bool,
+    },
     /// Inspect terminal, environment, and provider capabilities
     Doctor {
         #[arg(long)]
@@ -542,6 +551,10 @@ pub fn run() -> Result<()> {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let data_dir = cli.data_dir.as_deref();
 
+    if let Commands::Ui { host, port, open } = &cli.command {
+        return crate::ui::serve(&project_root, data_dir, host, *port, *open);
+    }
+
     if let Commands::Init { context_backend } = cli.command {
         let rt =
             GyumuRuntime::init_with_backend(&project_root, data_dir, context_backend.as_deref())?;
@@ -555,7 +568,7 @@ pub fn run() -> Result<()> {
     let rt = GyumuRuntime::open(&project_root, data_dir)?;
 
     match cli.command {
-        Commands::Init { .. } => unreachable!(),
+        Commands::Init { .. } | Commands::Ui { .. } => unreachable!(),
         Commands::Doctor { json: as_json } => {
             let report = rt.doctor()?;
             if as_json {
