@@ -18,6 +18,8 @@
     background: rgba(26,47,68,0.24);
     padding: 24px 32px;
     max-width: 520px;
+    max-height: 80vh;
+    overflow: auto;
     box-shadow: 0 0 8px rgba(138,207,255,0.25);
   }
   h1 {
@@ -32,12 +34,18 @@
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 13px;
   }
+  #details {
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 </style>
 </head>
 <body>
   <div class="box">
     <h1>GYUMU-UI</h1>
-    <p id="status">gyumu CLI に接続中...</p>
+    <p id="status" role="status">gyumu CLI に接続中...</p>
+    <pre id="details" hidden></pre>
   </div>
 </body>
 </html>

@@ -3,7 +3,7 @@
 /gyumu-ui/gen
 /dist-windows
 Cargo.lock
-gyumu-ui/Cargo.lock
+!/gyumu-ui/Cargo.lock
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
