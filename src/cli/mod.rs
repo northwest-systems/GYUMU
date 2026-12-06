@@ -1,6 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 use std::fs;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -53,8 +54,10 @@ pub enum Commands {
     },
     /// Launch a new independent LLM individual
     Start {
+        /// Override the profile's default provider when needed
         #[arg(long)]
         provider: Option<String>,
+        /// Profile to launch (uses its configured provider, model, SOUL, and slots)
         #[arg(long)]
         profile: Option<String>,
         #[arg(long)]
@@ -69,6 +72,9 @@ pub enum Commands {
         allow_shared_workdir: bool,
         #[arg(long)]
         operation_id: Option<String>,
+        /// Inline initial context text injected at launch (pass '-' to read from stdin)
+        #[arg(long)]
+        context: Option<String>,
         #[arg(long)]
         context_ref: Option<String>,
         #[arg(long)]
@@ -614,9 +620,11 @@ pub fn run() -> Result<()> {
             detach,
             allow_shared_workdir,
             operation_id,
+            context,
             context_ref,
             json: as_json,
         } => {
+            let initial_prompt = resolve_inline_context(context)?;
             let req = StartLlmRequest {
                 operation_id: operation_id.map(OperationId::parse).transpose()?,
                 provider: provider.as_deref().map(ProviderKind::parse).transpose()?,
@@ -627,7 +635,7 @@ pub fn run() -> Result<()> {
                 detach,
                 auto_launched: false,
                 allow_shared_workdir,
-                initial_prompt: None,
+                initial_prompt,
                 initial_work: None,
                 context_ref,
                 context_refs: Vec::new(),
@@ -1410,5 +1418,89 @@ fn resolve_optional_caller(
                 Ok(None)
             }
         }
+    }
+}
+
+fn resolve_inline_context(raw: Option<String>) -> Result<Option<String>> {
+    resolve_inline_context_from_reader(raw, io::stdin())
+}
+
+fn resolve_inline_context_from_reader<R: Read>(
+    raw: Option<String>,
+    mut reader: R,
+) -> Result<Option<String>> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    let text = if value == "-" {
+        let mut buf = String::new();
+        reader.read_to_string(&mut buf)?;
+        buf
+    } else {
+        value
+    };
+    if text.trim().is_empty() {
+        return Err(GyumuError::InvalidArgument(
+            "--context must not be empty".to_string(),
+        ));
+    }
+    Ok(Some(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn start_parses_profile_and_inline_context_without_provider() {
+        let cli = Cli::try_parse_from([
+            "gyumu",
+            "start",
+            "--detach",
+            "--profile",
+            "abc",
+            "--context",
+            "あいうえお",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Start {
+                provider,
+                profile,
+                detach,
+                context,
+                ..
+            } => {
+                assert!(provider.is_none());
+                assert_eq!(profile.as_deref(), Some("abc"));
+                assert!(detach);
+                assert_eq!(context.as_deref(), Some("あいうえお"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn inline_context_supports_literal_stdin_and_rejects_blank() {
+        assert_eq!(
+            resolve_inline_context_from_reader(None, Cursor::new("")).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_inline_context_from_reader(Some("あいうえお".into()), Cursor::new("")).unwrap(),
+            Some("あいうえお".into())
+        );
+        assert_eq!(
+            resolve_inline_context_from_reader(Some("-".into()), Cursor::new("line1\nline2\n"))
+                .unwrap(),
+            Some("line1\nline2\n".into())
+        );
+        assert!(
+            resolve_inline_context_from_reader(Some("   ".into()), Cursor::new("")).is_err()
+        );
+        assert!(
+            resolve_inline_context_from_reader(Some("-".into()), Cursor::new(" \n\t ")).is_err()
+        );
     }
 }

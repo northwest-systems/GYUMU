@@ -1099,3 +1099,70 @@ fn slots_cli_local_configuration_and_command_surface() {
         );
     }
 }
+
+#[test]
+fn t14_cli_start_detach_uses_profile_provider_and_inline_context() {
+    let h = TestHarness::new();
+    let profile_id = ProfileId::parse("abc").unwrap();
+    let mut cfg: ProfileConfig = toml::from_str(gyumu::profile::DEFAULT_PROFILE_TOML).unwrap();
+    cfg.name = "abc".to_string();
+    cfg.provider = "mock".to_string();
+    h.rt.profiles
+        .create_profile(&profile_id, &cfg, "# ABC SOUL\n", "# ABC MEMORY\n")
+        .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gyumu"))
+        .arg("--project")
+        .arg(&h.rt.config.paths.project_root)
+        .arg("--data-dir")
+        .arg(&h.rt.config.paths.user_data_root)
+        .env("GYUMU_NO_AUTO_INSTALL", "1")
+        .args([
+            "start",
+            "--detach",
+            "--profile",
+            "abc",
+            "--context",
+            "あいうえお",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started: gyumu::lifecycle::StartLlmResult =
+        serde_json::from_slice(&output.stdout).expect("start json");
+    assert_eq!(started.provider, ProviderKind::Mock);
+    assert_eq!(started.profile_id.as_str(), "abc");
+    let context_body = fs::read_to_string(&started.context_file).unwrap();
+    assert!(
+        context_body.contains("あいうえお"),
+        "context file missing inline context:\n{context_body}"
+    );
+
+    let ps_out = std::process::Command::new(env!("CARGO_BIN_EXE_gyumu"))
+        .arg("--project")
+        .arg(&h.rt.config.paths.project_root)
+        .arg("--data-dir")
+        .arg(&h.rt.config.paths.user_data_root)
+        .env("GYUMU_NO_AUTO_INSTALL", "1")
+        .args(["ps", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        ps_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ps_out.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&ps_out.stdout).unwrap();
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == started.individual_id.as_str()),
+        "ps output did not list started session: {rows}"
+    );
+}

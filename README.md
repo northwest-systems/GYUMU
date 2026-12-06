@@ -20,10 +20,12 @@ gyumu slots doctor
 # オフラインで使う新規プロジェクトは初期化時に local を選択
 # gyumu init --context-backend local
 
-# 純正 AI（またはテスト用 mock）を起動して Attach
-gyumu start --provider codex
-gyumu start --provider claude
-gyumu start --provider agy
+# プロファイルの既定プロバイダーを使って起動（Attach / Detach）
+gyumu start --profile default
+gyumu start --detach --profile abc --context "あいうえお"
+# 標準入力からコンテキストを直接流し込むことも可能
+# echo "初期コンテキスト" | gyumu start --detach --profile abc --context -
+# 必要時のみプロバイダーを上書き（codex / claude / agy / mock）
 gyumu start --provider mock --detach
 # 既存の作業参照を持つ個体を起動
 # gyumu start --context-ref <ref> --detach

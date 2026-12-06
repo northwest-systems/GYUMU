@@ -55,8 +55,10 @@ gyumu shell stop sh-001
 
 ```bash
 gyumu ps --json
+gyumu sessions --json
 gyumu inspect gym-002 --json
 gyumu peek gym-002 --lines 60
+gyumu start --detach --profile <name> --context "初期コンテキスト" --json
 gyumu msg send --to gym-002 --kind status --body "API仕様を確定しました" --deliver --json
 gyumu msg list --unread --mark-read --json
 ```
