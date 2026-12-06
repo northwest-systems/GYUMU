@@ -22,6 +22,32 @@ use ws::WsHub;
 const GYUMU_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UI_VERSION: &str = "0.1.0";
 const INDEX: &str = include_str!("index.html");
+
+fn embedded_icon_gif(path: &str) -> Option<&'static [u8]> {
+    match path {
+        "/assets/icons/base-idle.gif" => Some(include_bytes!("assets/icons/base-idle.gif")),
+        "/assets/icons/base-ask.gif" => Some(include_bytes!("assets/icons/base-ask.gif")),
+        "/assets/icons/base-running.gif" => Some(include_bytes!("assets/icons/base-running.gif")),
+        "/assets/icons/base-stop.gif" => Some(include_bytes!("assets/icons/base-stop.gif")),
+        "/assets/icons/universal-idle.gif" => {
+            Some(include_bytes!("assets/icons/universal-idle.gif"))
+        }
+        "/assets/icons/universal-ask.gif" => Some(include_bytes!("assets/icons/universal-ask.gif")),
+        "/assets/icons/universal-running.gif" => {
+            Some(include_bytes!("assets/icons/universal-running.gif"))
+        }
+        "/assets/icons/universal-stop.gif" => {
+            Some(include_bytes!("assets/icons/universal-stop.gif"))
+        }
+        "/assets/icons/manager-idle.gif" => Some(include_bytes!("assets/icons/manager-idle.gif")),
+        "/assets/icons/manager-ask.gif" => Some(include_bytes!("assets/icons/manager-ask.gif")),
+        "/assets/icons/manager-running.gif" => {
+            Some(include_bytes!("assets/icons/manager-running.gif"))
+        }
+        "/assets/icons/manager-stop.gif" => Some(include_bytes!("assets/icons/manager-stop.gif")),
+        _ => None,
+    }
+}
 const LOGIN: &str = r#"<!doctype html><html lang="ja"><meta charset="utf-8">
 <title>GYUMU の認証</title><h1>GYUMU の認証</h1>
 <form method="get" action="/"><label>起動時に表示されたトークン
@@ -182,6 +208,17 @@ impl Response {
             content_type: "text/html; charset=utf-8",
             body: body.into_bytes(),
             nonce,
+            headers: String::new(),
+            allow_form: false,
+        }
+    }
+
+    fn gif(body: &'static [u8]) -> Self {
+        Self {
+            status: "200 OK",
+            content_type: "image/gif",
+            body: body.to_vec(),
+            nonce: None,
             headers: String::new(),
             allow_form: false,
         }
@@ -388,6 +425,11 @@ fn handle(
             "415 Unsupported Media Type",
             "Use application/json for changes.",
         ));
+    }
+    if method == "GET"
+        && let Some(bytes) = embedded_icon_gif(path)
+    {
+        return Ok(Some(Response::gif(bytes)));
     }
     if method == "GET" && path == "/" {
         if query

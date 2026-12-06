@@ -1562,3 +1562,30 @@ fn persona_routes_refuse_profile_and_skill_symlinks() {
         "outside"
     );
 }
+
+#[test]
+fn serves_three_default_four_state_animated_gifs() {
+    let server = Server::start();
+    for preset in ["base", "universal", "manager"] {
+        for state in ["idle", "ask", "running", "stop"] {
+            let path = format!("/assets/icons/{preset}-{state}.gif");
+            let mut stream = TcpStream::connect(&server.authority).unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n", server.authority);
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).unwrap();
+            let split = raw
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .expect("HTTP response boundary");
+            let headers = std::str::from_utf8(&raw[..split]).unwrap();
+            let body = &raw[split + 4..];
+            assert!(headers.starts_with("HTTP/1.1 200 OK"), "{path}: {headers}");
+            assert!(
+                headers.contains("Content-Type: image/gif"),
+                "{path}: {headers}"
+            );
+            assert!(body.starts_with(b"GIF89a"), "{path}: not GIF89a");
+        }
+    }
+}
