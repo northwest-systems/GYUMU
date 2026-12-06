@@ -29,6 +29,9 @@ pub fn compose_persona_markdown(
     ] {
         let _ = writeln!(markdown, "## {name}\n\n{}\n", content.trim_end());
     }
+    markdown.push_str("## 実行権限（原則禁止ポリシー）\n\n");
+    write_execution_policy(&mut markdown, profile);
+    markdown.push('\n');
     for (section, label, items) in [("スキル", "手順", skills), ("ツール", "コマンド", tools)]
     {
         if items.is_empty() {
@@ -44,6 +47,29 @@ pub fn compose_persona_markdown(
         }
     }
     markdown
+}
+
+fn write_execution_policy(markdown: &mut String, profile: &Profile) {
+    let policy = &profile.config.policy;
+    for (operation, allowed) in [
+        ("インラインシェル", policy.allow_inline_shell),
+        ("プロバイダー純正サブエージェント", policy.allow_subagents),
+        (
+            "独立 Shell セッションの起動 (`gyumu shell start`)",
+            policy.allow_shell_launch,
+        ),
+        (
+            "独立 LLM セッションへの自動分岐 (`gyumu split`)",
+            policy.allow_split && policy.allow_auto_split,
+        ),
+    ] {
+        let rule = if allowed {
+            "許可されています"
+        } else {
+            "原則禁止です"
+        };
+        let _ = writeln!(markdown, "- {operation}は{rule}。");
+    }
 }
 
 const GYUMU_RULES_BRIEF: &str = "\
@@ -135,26 +161,7 @@ impl ContextBuilder {
         mandatory.push_str("\n\n## GYUMU Operation Rules\n\n");
         mandatory.push_str(GYUMU_RULES_BRIEF);
         mandatory.push('\n');
-        let policy = &req.profile.config.policy;
-        for (operation, allowed) in [
-            ("インラインシェル", policy.allow_inline_shell),
-            ("プロバイダー純正サブエージェント", policy.allow_subagents),
-            (
-                "独立 Shell セッションの起動 (`gyumu shell start`)",
-                policy.allow_shell_launch,
-            ),
-            (
-                "独立 LLM セッションへの自動分岐 (`gyumu split`)",
-                policy.allow_split && policy.allow_auto_split,
-            ),
-        ] {
-            let rule = if allowed {
-                "許可されています"
-            } else {
-                "原則禁止です"
-            };
-            mandatory.push_str(&format!("- {operation}は{rule}。\n"));
-        }
+        write_execution_policy(&mut mandatory, req.profile);
 
         if let Some(prompt) = req
             .initial_prompt

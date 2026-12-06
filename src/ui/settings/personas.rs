@@ -1,10 +1,13 @@
+use std::collections::HashMap;
+
 use super::*;
 use crate::provider::preview_cli_command;
+use crate::runtime::SessionStatusRow;
 
 impl Settings {
     pub(super) fn personas(&self, method: &str, body: Value) -> Result<Value> {
         match method {
-            "GET" => self.persona_summaries(false),
+            "GET" => self.persona_summaries(false, &self.observed_bodies().unwrap_or_default()),
             "POST" => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -34,10 +37,17 @@ impl Settings {
         }
     }
 
-    pub(super) fn persona_summaries(&self, include_equipment: bool) -> Result<Value> {
+    pub(super) fn persona_summaries(
+        &self,
+        include_equipment: bool,
+        observed: &[SessionStatusRow],
+    ) -> Result<Value> {
         self.check_profile(&ProfileId::default_profile())?;
         let store = self.profiles()?;
-        let active = self.active_bodies();
+        let mut active = HashMap::new();
+        for row in observed.iter().filter(|row| row.runtime_state.is_active()) {
+            *active.entry(&row.profile).or_insert(0usize) += 1;
+        }
         let mut summaries = Vec::new();
         for id in store.list()? {
             if sensitive(id.as_str()) {

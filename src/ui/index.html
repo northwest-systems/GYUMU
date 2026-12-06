@@ -159,6 +159,15 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .sprite { width: 40px; height: 40px; flex: none; }
 .sprite > * { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 0 2px rgba(138,207,255,.44)); }
 .sprite > img.machine-art, .sprite > img.slime-art { image-rendering: auto; }
+.slime-art.variant-plain { filter: hue-rotate(-14deg) brightness(1.06) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-builder { filter: hue-rotate(155deg) saturate(1.15) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-researcher { filter: hue-rotate(55deg) saturate(1.05) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-guardian { filter: hue-rotate(-65deg) saturate(0.95) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-analyst { filter: hue-rotate(-32deg) saturate(1.1) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-manager { filter: hue-rotate(175deg) brightness(1.08) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-executor { filter: hue-rotate(128deg) saturate(1.15) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-archive { filter: hue-rotate(150deg) saturate(0.55) brightness(1.02) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.slime-art.variant-reviewer { filter: hue-rotate(24deg) saturate(1.05) drop-shadow(0 0 2px rgba(138,207,255,.44)); }
 .model-combo { position: relative; display: flex; align-items: center; }
 .model-combo input { flex: 1; padding-right: 32px; }
 .model-combo-toggle { position: absolute; right: 0; top: 0; width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
@@ -182,6 +191,11 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .profile-controls { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .profile-controls > .actions { justify-content: flex-end; }
 .profile-controls .generation { margin-left: auto; }
+.policy-fields { display: flex; flex-wrap: wrap; gap: 6px 16px; min-inline-size: 0; border: var(--border-w) solid var(--line); border-radius: 0; }
+.policy-fields label { display: inline-flex; align-items: center; gap: 6px; }
+.policy-fields input { appearance: none; width: 28px; height: 16px; padding: 2px; border-radius: 0; }
+.policy-fields input::before { content: ""; display: block; width: 8px; height: 100%; background: var(--muted); }
+.policy-fields input:checked::before { margin-inline-start: auto; background: var(--glow-core); }
 .provider-grid, .meters, .command-grid, .guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 .meter-line { justify-content: space-between; margin-bottom: 4px; }
 .gauge { height: 6px; border: var(--border-w) solid var(--line); }
@@ -515,16 +529,16 @@ const gyumuSlimeArt = {
   STOP: "data:image/png;base64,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"
 };
 const sprites = {
-  base: ["ベース", ""],
-  plain: ["アイスシアン", "hue-rotate(-14deg) brightness(1.06)"],
-  builder: ["アンバー", "hue-rotate(155deg) saturate(1.15)"],
-  researcher: ["バイオレット", "hue-rotate(55deg) saturate(1.05)"],
-  guardian: ["エメラルド", "hue-rotate(-65deg) saturate(0.95)"],
-  analyst: ["アクア", "hue-rotate(-32deg) saturate(1.1)"],
-  manager: ["ゴールド", "hue-rotate(175deg) brightness(1.08)"],
-  executor: ["クリムゾン", "hue-rotate(128deg) saturate(1.15)"],
-  archive: ["セピア", "hue-rotate(150deg) saturate(0.55) brightness(1.02)"],
-  reviewer: ["インディゴ", "hue-rotate(24deg) saturate(1.05)"]
+  base: "ベース",
+  plain: "アイスシアン",
+  builder: "アンバー",
+  researcher: "バイオレット",
+  guardian: "エメラルド",
+  analyst: "アクア",
+  manager: "ゴールド",
+  executor: "クリムゾン",
+  archive: "セピア",
+  reviewer: "インディゴ"
 };
 const defaultAgentId = "default";
 const slots = [
@@ -538,7 +552,14 @@ const providers = {
   agy: ["gemini-3-pro", "gemini-3-flash"],
   mock: []
 };
+const executionPermissions = {
+  allow_shell_launch: "独立シェル起動",
+  allow_inline_shell: "インラインシェル",
+  allow_subagents: "サブエージェント",
+  allow_auto_split: "自動分岐"
+};
 const statuses = {
+  ask: "確認待ち (ask)",
   running: "稼働中 (running)", waiting: "待機中 (waiting)", blocked: "保留 (blocked)",
   todo: "未着手 (todo)", done: "完了 (done)", cancelled: "中止 (cancelled)"
 };
@@ -585,6 +606,7 @@ const state = {
 };
 const selectedSessions = new Map();
 const personaNotes = new Map();
+const policyDrafts = new Map();
 const terminals = new Map();
 const oscUnread = new Map();
 const startupOsc = [];
@@ -598,7 +620,7 @@ let renderedTab;
 let bodyView = "chat";
 let ptyTarget;
 let ptyAttachment;
-let ptyFailed = false;
+let ptyFailure;
 let permissionPage = 0;
 let machineActor = "operator";
 let secretaryDraft = "";
@@ -721,9 +743,10 @@ const baseIcon = agent => personaIcons(agent.id)?.base ?? agent.icon;
 
 function bodyIconState(body) {
   if (!body) return "IDLE";
-  if (body.status === "ask" || body.briefings?.some(briefing => briefing.answer == null)) return "ASK";
   if (disconnectStatuses.includes(body.status)) return "STOP";
-  return body.status === "running" ? "RUNNING" : "IDLE";
+  if (body.status === "running" || body.subagentRunning || body.inlineShellRunning) return "RUNNING";
+  if (body.status === "ask" || body.briefings?.some(briefing => briefing.answer == null)) return "ASK";
+  return "IDLE";
 }
 
 function bodyIcon(body) {
@@ -750,10 +773,12 @@ function profileIconState(agent) {
 }
 
 async function request(path, method = "GET", data) {
-  const response = await fetch(path, method === "GET" ? {} : {
-    method, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data ?? {})
-  });
+  const options = { method };
+  if (method === "POST" || method === "PUT") {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(data ?? {});
+  }
+  const response = await fetch(path, options);
   const result = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = result?.error ?? result?.message;
@@ -869,6 +894,10 @@ async function write(path, method, data, after, message) {
   writePending = true;
   try {
     const result = await request(path, method, data);
+    if (result.delivered === false) {
+      announce("指示を配送できませんでした。ボディの状態と CLI の接続を確認してください。");
+      return false;
+    }
     ++refreshSerial;
     after?.(result);
     await refreshWorkspace();
@@ -934,7 +963,7 @@ function syncPTY() {
   if (ptyTarget) sendWS({ type: "pty.detach" });
   ptyTarget = undefined;
   ptyAttachment = undefined;
-  ptyFailed = false;
+  ptyFailure = undefined;
   lastSize = "";
   if (target && sendWS({ type: "pty.attach", target })) ptyTarget = target;
   return true;
@@ -942,7 +971,7 @@ function syncPTY() {
 
 function ptyStatus(session) {
   return isAttached(session) ? "WS PTY: ATTACHED (ConPTY)" :
-    ptyFailed && session?.id === ptyTarget ? "PTY: ERROR" :
+    ptyFailure && session?.id === ptyTarget ? "PTY: " + ptyFailure :
     ptyTarget && session?.id === ptyTarget ? "PTY: ATTACHING" : "PTY: detached";
 }
 
@@ -1022,13 +1051,20 @@ function onSocketMessage(event) {
     case "pty.attached":
       if (target !== ptyTarget) break;
       ptyAttachment = target;
-      ptyFailed = false;
+      ptyFailure = undefined;
       updateConnection();
       resizePTY();
       break;
+    case "pty.exit":
+      if (target !== ptyTarget) break;
+      ptyAttachment = undefined;
+      ptyFailure = "EXITED";
+      updateConnection();
+      announce("端末セッションが終了しました。");
+      break;
     case "pty.detached":
       if (target === ptyAttachment) ptyAttachment = undefined;
-      if (target === ptyTarget && message.reason === "session_stopped") ptyFailed = true;
+      if (target === ptyTarget && message.reason === "session_stopped") ptyFailure = "ERROR";
       updateConnection();
       break;
     case "pty.out": {
@@ -1078,7 +1114,7 @@ function onSocketMessage(event) {
     case "pty.error":
       if (ptyTarget) {
         ptyAttachment = undefined;
-        ptyFailed = true;
+        ptyFailure = "ERROR";
         updateConnection();
         announce("端末を操作できませんでした。 " + message.message);
       }
@@ -1094,7 +1130,7 @@ function connectWS() {
     wsStatus = "RECONNECTING";
     ptyTarget = undefined;
     ptyAttachment = undefined;
-    ptyFailed = false;
+    ptyFailure = undefined;
     lastSize = "";
     updateConnection();
     setTimeout(connectWS, reconnectDelay);
@@ -1119,9 +1155,8 @@ function spriteArt(key, draftIcon, iconState = "IDLE") {
   const custom = draftIcon ?? media.get(key) ?? state.icons.find(icon => icon.id === key);
   if (!entry && custom) return '<img src="' + escape(custom.src) + '" alt="">';
   const resolvedState = Object.hasOwn(gyumuSlimeArt, iconState) ? iconState : "IDLE";
-  const tint = resolvedState === "STOP" ? "" : (entry || sprites.base)[1];
-  const style = tint ? ` style="filter:${tint} drop-shadow(0 0 2px rgba(138,207,255,.44))"` : "";
-  return `<img class="slime-art" src="${gyumuSlimeArt[resolvedState]}"${style} alt="">`;
+  const variant = resolvedState !== "STOP" && entry ? " variant-" + key : "";
+  return `<img class="slime-art${variant}" src="${gyumuSlimeArt[resolvedState]}" alt="">`;
 }
 
 const sprite = (key, draftIcon, iconState) => '<span class="sprite">' + spriteArt(key, draftIcon, iconState) + '</span>';
@@ -1161,8 +1196,12 @@ const tabButton = (name, label, selected, value, attributes = "") =>
   action(name, label,
     `class="tab" aria-pressed="${selected}" data-value="${value}" ${attributes}`);
 const generation = item => `<span class="generation">GEN ${item.gen}</span>`;
-const shortStatus = item => (statuses[item.status] || "").split(" ")[0];
-const statusBadge = (item, label) => `<span class="status-tag" data-status="${item.status}"><span>${label}</span></span>`;
+const bodyBadgeStatus = body => {
+  const state = bodyIconState(body);
+  return state === "RUNNING" ? "running" : state === "ASK" ? "ask" : body.status;
+};
+const shortStatus = body => (statuses[bodyBadgeStatus(body)] || "").split(" ")[0];
+const statusBadge = (status, label) => `<span class="status-tag" data-status="${status}"><span>${label}</span></span>`;
 const renameButton = kind => iconAction("rename", "edit", "名前を変更", `data-kind="${kind}"`);
 const deleteButton = (kind, label, disabled = false) =>
   iconAction("delete-" + kind, "delete", label + "を削除", `aria-disabled="${disabled}"`);
@@ -1188,7 +1227,7 @@ function sessionHeading(item, machine) {
   return `<div class="detail-heading">
     <div class="detail-name">${sessionName(item, machine, true)}</div>
     <div class="heading-actions">
-      ${statusBadge(item, label)}
+      ${statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
     </div>
   </div>`;
 }
@@ -1202,8 +1241,8 @@ function rosterEntry(item, team, type, home) {
     ${action(machine ? "open-machine" : "open-body", sessionName(item, machine), `class="roster-entry" ${target} ${home ? "" : `aria-pressed="${selected}"`}`)}
     <div class="heading-actions">
       ${home && !machine
-        ? action("open-pty", label, `class="status-tag" data-status="${item.status}" ${target} aria-label="${escape(item.name)}のCLIを開く（${label}）" title="CLI を開く"`)
-        : statusBadge(item, label)}
+        ? action("open-pty", label, `class="status-tag" data-status="${bodyBadgeStatus(item)}" ${target} aria-label="${escape(item.name)}のCLIを開く（${label}）" title="CLI を開く"`)
+        : statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
       ${sessionSlots(item, machine)}
     </div>
   </li>`;
@@ -1427,6 +1466,18 @@ function libraryScreen() {
   return `<div class="page-title"><h1>ライブラリ</h1></div>${commandWindows(activeAgent(), true)}`;
 }
 
+function executionPolicy(agent) {
+  const policy = policyDrafts.get(agent.id) ?? agent.policy;
+  return `<form id="execution-policy" class="stack">
+    <fieldset class="policy-fields">
+      <legend>実行権限（原則禁止ポリシー）</legend>
+      ${Object.entries(executionPermissions).map(([name, label]) =>
+        `<label><input type="checkbox" role="switch" name="${name}" ${policy?.[name] ? "checked" : ""}> ${label}</label>`).join("")}
+    </fieldset>
+    <div class="actions"><button type="submit" class="primary">権限を保存</button></div>
+  </form>`;
+}
+
 function agentsScreen() {
   const agent = activeAgent();
   return `<div class="page-title"><h1>エージェント格</h1></div>
@@ -1472,6 +1523,7 @@ function agentsScreen() {
           </div></div>
         </div>
         <code class="command-line" id="execution-command">${escape(modelDrafts.has(agent.id) ? command({ ...agent, cli_preview: "", model: modelDrafts.get(agent.id) }) : command(agent))}</code>
+        ${executionPolicy(agent)}
       </section>
       <section class="panel frame">
         <div class="panel-title"><h2 class="section-label">テキストスロット</h2></div>
@@ -1744,9 +1796,10 @@ function chatMessage(entry, body, team) {
   const avatar = entry.human && !source
     ? `<span class="message-avatar">${utilityIcon("user")}</span>`
     : sprite(source ? bodyIcon(source) : !body || entry.sender === "秘書LLM" ? "base" : bodyIcon(body), undefined, source ? bodyIconState(source) : !body || entry.sender === "秘書LLM" ? "IDLE" : bodyIconState(body));
-  const time = entry.time
-    ? `<time datetime="${entry.time}">${chatClock.format(new Date(entry.time))}</time>`
-    : '<span title="送信時刻の記録なし">--:--</span>';
+  const date = new Date(typeof entry.time === "string" ? entry.time : NaN);
+  const time = Number.isNaN(date.getTime())
+    ? '<span title="送信時刻の記録なし">--:--</span>'
+    : `<time datetime="${escape(date.toISOString())}">${chatClock.format(date)}</time>`;
   return `<div class="message${human ? " human" : recipient ? " intervention" : ""}">${avatar}
     <div class="message-bubble"><div class="message-head small">
       <strong${recipient ? ' class="intervention-route"' : ""}>${escape(label)}</strong>${time}
@@ -2481,7 +2534,7 @@ function showIcons(focus) {
     <input type="file" id="icon-file" accept="image/*" aria-label="画像ファイル（2 MB まで）" hidden>
     <p id="icon-error" class="small" role="status" hidden></p>
     <div class="icon-grid" role="group" aria-label="${iconSlots[slot][0]}に割り当てる画像">
-      ${[...Object.entries(sprites).map(([key, [name]]) => ({ id: key, name })), ...customIcons].map(({ id, name }) =>
+      ${[...Object.entries(sprites).map(([key, name]) => ({ id: key, name })), ...customIcons].map(({ id, name }) =>
         action("set-icon", preview(id, slotState(slot)) + `<span class="small button-label" title="${escape(name)}">${escape(name)}</span>`,
           `data-id="${escape(id)}" class="icon-choice" aria-pressed="${id === choices[slot]}"`)).join("")}
     </div>
@@ -3256,6 +3309,12 @@ document.addEventListener("change", async event => {
     machineActor = field.value;
     render("#machine-actor");
   }
+  if (field.form?.id === "execution-policy") {
+    const agent = activeAgent();
+    policyDrafts.set(agent.id, {
+      ...agent.policy, ...policyDrafts.get(agent.id), [field.name]: field.checked
+    });
+  }
   if (field.id === "provider") {
     const agent = activeAgent();
     const provider = field.value;
@@ -3276,6 +3335,16 @@ document.addEventListener("change", async event => {
 screen.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target;
+  if (form.id === "execution-policy") {
+    const agent = activeAgent();
+    const draft = policyDrafts.get(agent.id);
+    const policy = Object.fromEntries(Object.keys(executionPermissions)
+      .map(name => [name, form.elements[name].checked]));
+    await updatePersona(agent, { policy }, () => {
+      if (policyDrafts.get(agent.id) === draft) policyDrafts.delete(agent.id);
+    }, "実行権限を保存しました。");
+    return;
+  }
   const machine = activeMachine();
   const body = activeBody();
   if (form.id === "terminal-form" || form.id === "machine-form") {
@@ -3306,6 +3375,7 @@ screen.addEventListener("submit", async event => {
     const message = value.trim();
     if (!message) return;
     const key = body.id + "-chat";
+    drafts.set(key, value);
     await write(itemPath(state.activeTeam, "bodies", body.id) + "/chat", "POST", { message }, () => {
       if (drafts.get(key) === value) drafts.delete(key);
     });

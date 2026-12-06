@@ -22,6 +22,11 @@ use ws::WsHub;
 const GYUMU_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UI_VERSION: &str = "0.1.0";
 const INDEX: &str = include_str!("index.html");
+const LOGIN: &str = r#"<!doctype html><html lang="ja"><meta charset="utf-8">
+<title>GYUMU の認証</title><h1>GYUMU の認証</h1>
+<form method="get" action="/"><label>起動時に表示されたトークン
+<input name="token" type="password" required autocomplete="off"></label>
+<button>接続</button></form></html>"#;
 const HEADER_LIMIT: usize = 16 * 1024;
 const BODY_LIMIT: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -58,23 +63,30 @@ pub(crate) fn serve(
     let settings = Arc::new(Mutex::new(Settings::new(project_root, data_dir)?));
     let pty_hub = Arc::new(pty_hub::PortablePtyHub::new(Arc::clone(&settings)));
     let hub = Arc::new(WsHub::new(pty_hub.clone()));
-    pty_hub.bind_hub(Arc::clone(&hub));
+    pty_hub.bind_hub(Arc::downgrade(&hub));
+    let mut token = [0u8; 32];
+    getrandom::fill(&mut token).map_err(|error| io::Error::other(error.to_string()))?;
+    let token = hex::encode(token);
     if shutdown.requested() {
         return Ok(());
     }
-    let url = format!("http://{authority}/");
+    let url = format!("http://{authority}/?token={token}");
     println!("{url}");
     io::stdout().flush()?;
     if open && open_browser(&url).is_err() {
         eprintln!("Could not open a browser. Open the displayed URL.");
     }
     thread::scope(|scope| {
-        while !shutdown.requested() {
+        let result = loop {
+            if shutdown.requested() {
+                break Ok(());
+            }
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let (authority, origin, settings, hub, pty_hub) = (
+                    let (authority, origin, token, settings, hub, pty_hub) = (
                         &authority,
                         &origin,
+                        &token,
                         settings.as_ref(),
                         hub.as_ref(),
                         pty_hub.as_ref(),
@@ -83,7 +95,15 @@ pub(crate) fn serve(
                         if stream.set_nonblocking(false).is_ok()
                             && stream.set_write_timeout(Some(READ_TIMEOUT)).is_ok()
                         {
-                            match handle(&mut stream, authority, origin, settings, hub, pty_hub) {
+                            match handle(
+                                &mut stream,
+                                authority,
+                                origin,
+                                token,
+                                settings,
+                                hub,
+                                pty_hub,
+                            ) {
                                 Ok(Some(response)) | Err(response) => {
                                     let _ = response.write(&mut stream);
                                 }
@@ -98,11 +118,12 @@ pub(crate) fn serve(
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => {
                     shutdown.stop();
-                    return Err(err.into());
+                    break Err(err.into());
                 }
             }
-        }
-        Ok(())
+        };
+        pty_hub.shutdown_all();
+        result
     })
 }
 
@@ -139,6 +160,8 @@ struct Response {
     content_type: &'static str,
     body: Vec<u8>,
     nonce: Option<String>,
+    headers: String,
+    allow_form: bool,
 }
 
 impl Response {
@@ -148,6 +171,19 @@ impl Response {
             content_type: "application/json",
             body: value.to_string().into_bytes(),
             nonce: None,
+            headers: String::new(),
+            allow_form: false,
+        }
+    }
+
+    fn html(body: String, nonce: Option<String>) -> Self {
+        Self {
+            status: "200 OK",
+            content_type: "text/html; charset=utf-8",
+            body: body.into_bytes(),
+            nonce,
+            headers: String::new(),
+            allow_form: false,
         }
     }
 
@@ -159,15 +195,18 @@ impl Response {
         let inline = self
             .nonce
             .map_or_else(|| "'none'".to_owned(), |nonce| format!("'nonce-{nonce}'"));
+        let form = if self.allow_form { "'self'" } else { "'none'" };
         write!(
             stream,
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
              Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
-             Content-Security-Policy: default-src 'none'; script-src {inline}; style-src {inline} 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n",
+             Content-Security-Policy: default-src 'none'; script-src {inline}; style-src {inline} 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://{}; base-uri 'none'; frame-ancestors 'none'; form-action {form}\r\n{}\r\n",
             self.status,
             self.content_type,
             self.body.len(),
+            stream.local_addr()?,
+            self.headers,
         )?;
         stream.write_all(&self.body)
     }
@@ -177,6 +216,7 @@ fn handle(
     stream: &mut TcpStream,
     authority: &str,
     origin: &str,
+    token: &str,
     settings: &Mutex<Settings>,
     hub: &WsHub,
     pty_hub: &pty_hub::PortablePtyHub,
@@ -218,6 +258,8 @@ fn handle(
     let mut connection_upgrade = false;
     let mut ws_key = None;
     let mut ws_version = None;
+    let mut cookie = None;
+    let mut header_token = None;
     for line in lines {
         let (name, value) = line.split_once(':').ok_or_else(bad)?;
         if name.is_empty()
@@ -243,6 +285,8 @@ fn handle(
             "upgrade" => &mut upgrade,
             "sec-websocket-key" => &mut ws_key,
             "sec-websocket-version" => &mut ws_version,
+            "cookie" => &mut cookie,
+            "x-gyumu-token" => &mut header_token,
             "transfer-encoding" => return Err(bad()),
             "connection" => {
                 connection_upgrade |= value
@@ -260,6 +304,9 @@ fn handle(
             });
         }
     }
+    let (path, query) = path
+        .split_once('?')
+        .map_or((path, None), |(path, query)| (path, Some(query)));
     let changes = matches!(method, "POST" | "PUT" | "DELETE");
     if !host.is_some_and(|host| host == authority || authority.strip_suffix(":80") == Some(host))
         || request_origin.is_some_and(|value| value != origin)
@@ -271,6 +318,28 @@ fn handle(
         return Err(Response::error(
             "405 Method Not Allowed",
             "Unsupported method.",
+        ));
+    }
+    let matches_token = |candidate: &str| {
+        candidate.len() == token.len()
+            && candidate
+                .bytes()
+                .zip(token.bytes())
+                .fold(0, |diff, (left, right)| diff | (left ^ right))
+                == 0
+    };
+    let authenticated = header_token.is_some_and(matches_token)
+        || cookie.is_some_and(|value| {
+            value.split(';').any(|pair| {
+                pair.trim()
+                    .strip_prefix("gyumu_session=")
+                    .is_some_and(matches_token)
+            })
+        });
+    if (path.starts_with("/api/") || path == "/ws") && !authenticated {
+        return Err(Response::error(
+            "401 Unauthorized",
+            "GYUMU session required.",
         ));
     }
     let length = length.unwrap_or("0");
@@ -291,9 +360,13 @@ fn handle(
         if method != "GET"
             || !upgrade.is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
             || !connection_upgrade
-            || ws_version != Some("13")
         {
             return Err(bad());
+        }
+        if ws_version != Some("13") {
+            let mut response = bad();
+            response.headers = "Sec-WebSocket-Version: 13\r\n".into();
+            return Err(response);
         }
         let accept = ws_key.and_then(ws::accept_key).ok_or_else(bad)?;
         let _ = hub.serve(stream, &bytes[header_end + 4..], &accept);
@@ -317,13 +390,27 @@ fn handle(
         ));
     }
     if method == "GET" && path == "/" {
+        if query
+            .and_then(|value| value.strip_prefix("token="))
+            .is_some_and(matches_token)
+        {
+            let mut response = Response::html(String::new(), None);
+            response.status = "303 See Other";
+            response.headers = format!(
+                "Location: /\r\nSet-Cookie: gyumu_session={token}; HttpOnly; SameSite=Strict; Path=/\r\n"
+            );
+            return Ok(Some(response));
+        }
+        if !authenticated {
+            let mut response = Response::html(LOGIN.into(), None);
+            response.allow_form = true;
+            return Ok(Some(response));
+        }
         let nonce = Uuid::new_v4().simple().to_string();
-        return Ok(Some(Response {
-            status: "200 OK",
-            content_type: "text/html; charset=utf-8",
-            body: INDEX.replace("GYUMU_NONCE", &nonce).into_bytes(),
-            nonce: Some(nonce),
-        }));
+        return Ok(Some(Response::html(
+            INDEX.replace("GYUMU_NONCE", &nonce),
+            Some(nonce),
+        )));
     }
     let method = method.to_owned();
     let path = path.to_owned();
@@ -342,25 +429,23 @@ fn handle(
     };
     let settings = settings.lock().unwrap();
     let value = settings
-        .route(&method, &path, body)
+        .route(&method, &path, body, |target, message| {
+            pty_hub.send_workspace_chat(target, message)
+        })
         .map_err(error_response)?;
-    if changes {
-        if let Ok(live) = settings.live_pty_targets() {
-            hub.reconcile_pty(&live);
-        }
+    let retired = if changes && value["delivered"] != false {
+        let retired = settings
+            .live_pty_targets()
+            .map(|live| pty_hub.remove_stopped(&live))
+            .unwrap_or_default();
         hub.changed(&method, &path);
-    }
+        retired
+    } else {
+        Vec::new()
+    };
     drop(settings);
-    if method == "POST"
-        && value["human"] == true
-        && let Some(message) = value["message"].as_str()
-    {
-        let parts: Vec<_> = path.split('/').collect();
-        if let ["", "api", "bodies", target, "chat"]
-        | ["", "api", "teams", _, "bodies", target, "chat"] = parts.as_slice()
-        {
-            pty_hub.send_workspace_chat(target, message);
-        }
+    for session in retired {
+        session.join();
     }
     Ok(Some(Response::json("200 OK", value)))
 }

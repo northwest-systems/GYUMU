@@ -157,10 +157,20 @@ fn workspace_persists_team_operations_and_secretary_summary() {
         Some(json!({"persona_id": "worker"})),
     );
     assert_eq!(first["name"], "作業格-A");
+    assert_eq!(first["subagentRunning"], false);
+    assert_eq!(first["inlineShellRunning"], false);
     assert_eq!(second["name"], "作業格-B");
     assert_eq!(third["name"], "作業格-C");
     let body_id = first["id"].as_str().unwrap();
     let body_path = format!("{team_path}/bodies/{body_id}");
+    let waiting = server.ok(
+        "PUT",
+        &body_path,
+        Some(json!({"status": "waiting", "subagentRunning": true, "inlineShellRunning": true})),
+    );
+    assert_eq!(waiting["status"], "waiting");
+    assert_eq!(waiting["subagentRunning"], true);
+    assert_eq!(waiting["inlineShellRunning"], true);
     assert_eq!(
         server
             .call("PUT", &body_path, Some(json!({"status": "paused"})))
@@ -176,10 +186,13 @@ fn workspace_persists_team_operations_and_secretary_summary() {
         server.ok("POST", &format!("{body_path}/generation"), None)["generation"],
         2
     );
-    server.ok(
-        "POST",
-        &format!("{body_path}/chat"),
-        Some(json!({"message": "Check the release."})),
+    assert_eq!(
+        server.ok(
+            "POST",
+            &format!("{body_path}/chat"),
+            Some(json!({"message": "Check the release."})),
+        ),
+        json!({"delivered": false})
     );
 
     let machine = server.ok(
@@ -278,8 +291,8 @@ fn workspace_persists_team_operations_and_secretary_summary() {
     );
     assert_eq!(release["briefings"][0]["selected"], 0);
     let chat = release["bodies"][0]["chat"].as_array().unwrap();
-    assert_eq!(chat.len(), 2);
-    assert!(chat[1]["message"].as_str().unwrap().contains("Wait"));
+    assert_eq!(chat.len(), 1);
+    assert!(chat[0]["message"].as_str().unwrap().contains("Wait"));
     assert_eq!(root["unread_notifications"], 2);
     let saved: Value =
         serde_json::from_slice(&fs::read(server.data.join("ui-workspace.json")).unwrap()).unwrap();
@@ -320,6 +333,25 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
     let (_, wrong_path) =
         websocket_upgrade(&server, "/other", &server.authority, Some(&server.origin));
     assert!(wrong_path.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    let (_, unauthenticated) = websocket_upgrade_with(
+        &server,
+        "/ws",
+        &server.authority,
+        Some(&server.origin),
+        "13",
+        false,
+    );
+    assert!(unauthenticated.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
+    let (_, unsupported_version) = websocket_upgrade_with(
+        &server,
+        "/ws",
+        &server.authority,
+        Some(&server.origin),
+        "12",
+        true,
+    );
+    assert!(unsupported_version.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    assert!(unsupported_version.contains("\r\nSec-WebSocket-Version: 13\r\n"));
     let mut first = websocket_client(&server);
     let mut second = websocket_client(&server);
     let team = server.ok(
@@ -334,6 +366,12 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
         );
     }
     assert_eq!(server.call("DELETE", "/api/teams/missing", None).0, 404);
+    let mut unknown = websocket_client(&server);
+    ws_send(
+        &mut unknown,
+        json!({"type": "pty.attach", "target": "missing"}),
+    );
+    assert_eq!(ws_read(&mut unknown)["type"], "pty.error");
     ws_send(
         &mut first,
         json!({"type": "pty.attach", "target": "body-default"}),
@@ -397,6 +435,20 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
     );
     ws_send(&mut first, json!({"type": "pty.input", "data": "detached"}));
     assert_eq!(ws_read_control(&mut first)["type"], "pty.error");
+    server.ok(
+        "PUT",
+        "/api/teams/team-default/bodies/body-default",
+        Some(json!({"status": "blocked"})),
+    );
+    assert_eq!(
+        ws_read_control(&mut second),
+        json!({"type": "pty.detached", "target": "body-default", "reason": "session_stopped"})
+    );
+    ws_send(
+        &mut first,
+        json!({"type": "pty.attach", "target": "body-default"}),
+    );
+    assert_eq!(ws_read_control(&mut first)["type"], "pty.error");
     drop(second);
     assert_eq!(
         server.ok("GET", "/api/workspace", None)["teams"][1]["id"],
@@ -411,6 +463,15 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
     let target = "body-default";
     let workspace_chat =
         || server.ok("GET", "/api/workspace", None)["teams"][0]["bodies"][0]["chat"].clone();
+    assert_eq!(
+        server.ok(
+            "POST",
+            "/api/bodies/body-default/chat",
+            Some(json!({"message": "unsent"}))
+        ),
+        json!({"delivered": false}),
+    );
+    assert_eq!(workspace_chat(), json!([]));
     ws_send(&mut ws, json!({"type": "pty.attach", "target": target}));
     while ws_read(&mut ws)["type"] != "pty.attached" {}
 
@@ -419,12 +480,16 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
     } else {
         ("printf 'raw-%s-output\\n' terminal", "raw-terminal-output")
     };
-    let user_entry = server.ok(
+    let mut user_entry = server.ok(
         "POST",
         "/api/bodies/body-default/chat",
         Some(json!({"message": command})),
     );
     assert_eq!(user_entry["human"], true);
+    assert_eq!(
+        user_entry.as_object_mut().unwrap().remove("delivered"),
+        Some(json!(true))
+    );
     let mut output = String::new();
     while !output.contains(marker) {
         let message = ws_read(&mut ws);
@@ -445,20 +510,15 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
         format!("printf '\\033]7577;{payload}\\007'\n")
     };
     ws_send(&mut ws, json!({"type": "pty.input", "data": command}));
-    loop {
+    let reply = loop {
         let message = ws_read(&mut ws);
-        if message["type"] == "osc" {
-            assert_eq!(
-                message,
-                json!({
-                    "type": "osc", "target": target, "protocol": "osc7577", "payload": payload,
-                })
-            );
-            break;
+        if message["type"] == "osc" && message["protocol"] == "osc7577" {
+            assert_eq!(message["payload"], "一行目\n二行目");
         }
-        assert_ne!(message["type"], "chat.reply");
-    }
-    let reply = ws_read(&mut ws);
+        if message["type"] == "chat.reply" {
+            break message;
+        }
+    };
     assert_eq!(reply["type"], "chat.reply");
     assert_eq!(reply["target"], target);
     let entry = &reply["entry"];
@@ -472,6 +532,44 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
         saved["teams"][0]["bodies"][0]["chat"],
         json!([user_entry, entry])
     );
+    let mut observer = websocket_client(&server);
+    let secret_command = command.replace(payload, "msg=Z2hwX29zY19maXh0dXJl");
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.input", "data": secret_command}),
+    );
+    let masked = "[hidden credential-like value]";
+    let broadcast = ws_read(&mut observer);
+    assert_eq!(broadcast["type"], "chat.reply");
+    assert_eq!(broadcast["entry"]["message"], masked);
+    loop {
+        let message = ws_read(&mut ws);
+        if message["type"] == "osc" && message["protocol"] == "osc7577" {
+            assert_eq!(message["payload"], masked);
+        }
+        if message["type"] == "chat.reply" {
+            assert_eq!(message, broadcast);
+            break;
+        }
+    }
+    assert_eq!(workspace_chat()[2]["message"], masked);
+    let exit = if cfg!(windows) { "exit\r" } else { "exit\n" };
+    ws_send(&mut ws, json!({"type": "pty.input", "data": exit}));
+    loop {
+        let message = ws_read(&mut ws);
+        if message["type"] == "pty.exit" {
+            assert_eq!(message["target"], target);
+            break;
+        }
+    }
+    assert_eq!(
+        server.ok(
+            "POST",
+            "/api/bodies/body-default/chat",
+            Some(json!({"message": "unsent"}))
+        ),
+        json!({"delivered": false}),
+    );
 }
 
 fn websocket_upgrade(
@@ -480,15 +578,31 @@ fn websocket_upgrade(
     host: &str,
     origin: Option<&str>,
 ) -> (TcpStream, String) {
+    websocket_upgrade_with(server, path, host, origin, "13", true)
+}
+
+fn websocket_upgrade_with(
+    server: &Server,
+    path: &str,
+    host: &str,
+    origin: Option<&str>,
+    version: &str,
+    authenticated: bool,
+) -> (TcpStream, String) {
     let mut socket = TcpStream::connect(&server.authority).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let origin = origin.map_or_else(String::new, |origin| format!("Origin: {origin}\r\n"));
+    let cookie = if authenticated {
+        format!("Cookie: gyumu_session={}\r\n", server.token)
+    } else {
+        String::new()
+    };
     write!(
         socket,
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\n{origin}\
-        Connection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\n{origin}{cookie}\
+        Connection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: {version}\r\n\
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     )
     .unwrap();
@@ -532,6 +646,7 @@ struct Server {
     child: Child,
     authority: String,
     origin: String,
+    token: String,
     project: PathBuf,
     data: PathBuf,
     tmux_socket: Option<String>,
@@ -589,6 +704,7 @@ impl Server {
             child,
             authority: String::new(),
             origin: String::new(),
+            token: String::new(),
             project,
             data,
             tmux_socket: enable_tmux.then(|| format!("gyumu-{project_id}")),
@@ -604,7 +720,10 @@ impl Server {
             .recv_timeout(Duration::from_secs(10))
             .unwrap()
             .unwrap();
-        server.origin = line.trim().strip_suffix('/').unwrap().to_owned();
+        let (origin, token) = line.trim().split_once("/?token=").unwrap();
+        assert_eq!(hex::decode(token).unwrap().len(), 32);
+        server.origin = origin.to_owned();
+        server.token = token.to_owned();
         server.authority = server.origin.strip_prefix("http://").unwrap().to_owned();
         let address: std::net::SocketAddr = server.authority.parse().unwrap();
         assert_eq!(address.ip().to_string(), "127.0.0.1");
@@ -620,14 +739,10 @@ impl Server {
         origin: Option<&str>,
         body: Option<Value>,
     ) -> (u16, String) {
-        let mut stream = TcpStream::connect(&self.authority).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n");
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Gyumu-Token: {}\r\n",
+            self.token
+        );
         if let Some(origin) = origin {
             request.push_str(&format!("Origin: {origin}\r\n"));
         }
@@ -640,6 +755,18 @@ impl Server {
         } else {
             request.push_str("\r\n");
         }
+        let (status, _, body) = self.raw_exchange(&request);
+        (status, body)
+    }
+
+    fn raw_exchange(&self, request: &str) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(&self.authority).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
@@ -647,7 +774,7 @@ impl Server {
         assert!(!response.contains(CONNECTION_TOKEN));
         let (headers, body) = response.split_once("\r\n\r\n").unwrap();
         let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, body.to_owned())
+        (status, headers.to_owned(), body.to_owned())
     }
 
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
@@ -673,6 +800,59 @@ impl Drop for Server {
                 .output();
         }
     }
+}
+
+#[test]
+fn authenticates_loopback_browser_sessions_and_requires_credentials() {
+    let server = Server::start();
+    let request = |method: &str, path: &str, headers: &str| {
+        server.raw_exchange(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\n{headers}\r\n",
+            server.authority, server.origin,
+        ))
+    };
+    let (status, headers, page) = request("GET", "/", "");
+    assert_eq!(status, 200);
+    assert!(page.contains(r#"name="token""#));
+    assert!(headers.contains("form-action 'self'"));
+    assert!(!page.contains(r#"id="screen""#));
+    assert!(
+        !request("GET", "/?token=invalid", "")
+            .1
+            .contains("Set-Cookie:")
+    );
+    assert_eq!(request("GET", "/api/workspace", "").0, 401);
+    assert_eq!(
+        request("GET", "/api/workspace", "Cookie: gyumu_session=invalid\r\n").0,
+        401
+    );
+    assert_eq!(
+        request("GET", &format!("/api/workspace?token={}", server.token), "").0,
+        401
+    );
+    let (status, headers, _) = request("GET", &format!("/?token={}", server.token), "");
+    assert_eq!(status, 303);
+    assert!(headers.contains("\r\nLocation: /\r\n"));
+    let cookie = format!("gyumu_session={}", server.token);
+    assert!(headers.contains(&format!(
+        "Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/"
+    )));
+    let header = format!("Cookie: {cookie}\r\n");
+    assert_eq!(request("GET", "/", &header).0, 200);
+    assert_eq!(request("GET", "/api/workspace", &header).0, 200);
+    server.ok(
+        "POST",
+        "/api/personas",
+        Some(json!({"id": "browser-delete"})),
+    );
+    assert_eq!(
+        request("DELETE", "/api/personas/browser-delete", &header).0,
+        200
+    );
+    assert_eq!(
+        request("GET", "/api/personas/browser-delete", &header).0,
+        404
+    );
 }
 
 #[test]
@@ -820,8 +1000,17 @@ fn edits_profiles_and_soul_and_applies_memory_review_actions() {
         },
         "external_tools": ["search", "formatter"],
     });
-    assert_eq!(server.ok("PUT", profile, Some(edit.clone())), edit);
-    assert_eq!(server.ok("GET", profile, None), edit);
+    let mut expected = edit.clone();
+    for permission in [
+        "allow_shell_launch",
+        "allow_inline_shell",
+        "allow_subagents",
+        "allow_auto_split",
+    ] {
+        expected["policy"][permission] = json!(false);
+    }
+    assert_eq!(server.ok("PUT", profile, Some(edit)), expected);
+    assert_eq!(server.ok("GET", profile, None), expected);
     let soul = format!("{profile}/soul");
     let original = server.ok("GET", &soul, None);
     assert_eq!(
@@ -956,6 +1145,14 @@ fn personas_round_trip_configuration_documents_and_skills() {
             "model": "gpt-5.3-codex", "avatar": "ember-fox", "tagline": "Reviewer",
         })),
     );
+    for permission in [
+        "allow_shell_launch",
+        "allow_inline_shell",
+        "allow_subagents",
+        "allow_auto_split",
+    ] {
+        assert_eq!(created["config"]["policy"][permission], false);
+    }
     assert_eq!(created["config"]["model"], "gpt-5.3-codex");
     assert_eq!(created["cli_preview"], "codex --model gpt-5.3-codex");
     assert!(server.data.join("profiles/ember/COMMON.md").is_file());
@@ -974,6 +1171,7 @@ fn personas_round_trip_configuration_documents_and_skills() {
                 "name": "Ember II", "avatar": "volt-owl", "tagline": null,
                 "model": "  ", "slots": { "active_skills": 2 },
                 "external_tools": ["git"],
+                "policy": { "allow_shell_launch": true, "allow_subagents": true },
             },
             "soul": "Review the change.", "memory": "Verified details.",
         })),
@@ -983,6 +1181,26 @@ fn personas_round_trip_configuration_documents_and_skills() {
     assert_eq!(updated["config"]["slots"]["active_skills"], 2);
     assert_eq!(updated["config"]["slots"]["external_tools"], 5);
     assert_eq!(updated["config"]["external_tools"], json!(["git"]));
+    let policy = &updated["config"]["policy"];
+    assert_eq!(policy["allow_shell_launch"], true);
+    assert_eq!(policy["allow_subagents"], true);
+    assert_eq!(policy["allow_inline_shell"], false);
+    assert_eq!(policy["allow_auto_split"], false);
+    assert_eq!(server.ok("GET", persona, None)["config"]["policy"], *policy);
+    let profile: toml::Value = toml::from_str(
+        &fs::read_to_string(server.data.join("profiles/ember/profile.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        profile["policy"]["allow_shell_launch"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(profile["policy"]["allow_subagents"].as_bool(), Some(true));
+    let preview = server.ok("GET", "/api/personas/ember/composed", None);
+    let preview = preview["text"].as_str().unwrap();
+    assert!(preview.contains("インラインシェルは原則禁止です"));
+    assert!(preview.contains("サブエージェントは許可されています"));
+    assert!(preview.contains("(`gyumu shell start`)は許可されています"));
     assert_eq!(
         server.ok("GET", "/api/personas/ember/memory", None)["text"],
         "Verified details."

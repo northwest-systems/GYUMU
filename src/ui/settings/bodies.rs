@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 
 use chrono::{DateTime, Utc};
@@ -31,8 +30,17 @@ impl Settings {
                         "bodies": [], "runtime_available": false, "reason": UNAVAILABLE,
                     }));
                 }
+                let bodies = body_rows(&runtime)?
+                    .into_iter()
+                    .map(|row| {
+                        let mut body = serde_json::to_value(&row)?;
+                        body["subagentRunning"] = json!(row.subagent_running);
+                        body["inlineShellRunning"] = json!(row.inline_shell_running);
+                        Ok(body)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 let mut view = json!({
-                    "bodies": body_rows(&runtime)?, "runtime_available": true, "reason": null,
+                    "bodies": bodies, "runtime_available": true, "reason": null,
                 });
                 redact_strings(&mut view);
                 Ok(view)
@@ -42,17 +50,8 @@ impl Settings {
         }
     }
 
-    pub(super) fn active_bodies(&self) -> HashMap<ProfileId, usize> {
-        let mut counts = HashMap::new();
-        if let Ok(rows) = self
-            .available_runtime()
-            .and_then(|runtime| body_rows(&runtime))
-        {
-            for row in rows.into_iter().filter(|row| row.runtime_state.is_active()) {
-                *counts.entry(row.profile).or_default() += 1;
-            }
-        }
-        counts
+    pub(super) fn observed_bodies(&self) -> Result<Vec<SessionStatusRow>> {
+        body_rows(&self.available_runtime()?)
     }
 
     fn available_runtime(&self) -> Result<GyumuRuntime> {
@@ -147,46 +146,53 @@ impl Settings {
         let available = runtime.terminal.doctor()?.available;
         let mut view = match (method, action) {
             ("GET", "peek") => {
-                let (state, output) = if available {
-                    let state = runtime.sync_individual(&id)?;
-                    let pane = runtime
-                        .observe_individual(&id)?
-                        .and_then(|item| item.ai_pane);
-                    let session = runtime.store.get_terminal_session(&id)?;
-                    let output = if pane.zip(session).is_some_and(|(pane, session)| {
-                        session.session_handle == id.as_str()
-                            && session.socket_name == runtime.terminal.socket_name()
-                            && session.ai_handle.as_deref() == Some(pane.pane_id.as_str())
-                    }) {
-                        match runtime.peek(&id, false, 200) {
-                            Ok(output) => Some(output),
-                            Err(GyumuError::NotFound(_) | GyumuError::External { .. })
-                                if !state.is_active() =>
-                            {
-                                None
+                let (state, effective, subagent_running, inline_shell_running, output) =
+                    if available {
+                        let current = runtime.inspect(&id)?;
+                        let state = current.generation.runtime_state;
+                        let pane = current.terminal_observation.and_then(|item| item.ai_pane);
+                        let session = current.terminal_session;
+                        let output = if pane.zip(session).is_some_and(|(pane, session)| {
+                            session.session_handle == id.as_str()
+                                && session.socket_name == runtime.terminal.socket_name()
+                                && session.ai_handle.as_deref() == Some(pane.pane_id.as_str())
+                        }) {
+                            match runtime.peek(&id, false, 200) {
+                                Ok(output) => Some(output),
+                                Err(GyumuError::NotFound(_) | GyumuError::External { .. })
+                                    if !state.is_active() =>
+                                {
+                                    None
+                                }
+                                Err(error) => return Err(error),
                             }
-                            Err(error) => return Err(error),
-                        }
+                        } else {
+                            None
+                        };
+                        (
+                            state,
+                            current.effective_state,
+                            current.subagent_running,
+                            current.inline_shell_running,
+                            output,
+                        )
                     } else {
-                        None
-                    };
-                    (state, output)
-                } else {
-                    let state = generation.runtime_state;
-                    (
-                        if state.is_active() {
+                        let state = generation.runtime_state;
+                        let state = if state.is_active() {
                             RuntimeState::Unknown
                         } else {
                             state
-                        },
-                        None,
-                    )
-                };
+                        };
+                        (state, state, false, false, None)
+                    };
                 json!({
                     "id": id,
                     "persona_id": individual.profile_id,
                     "generation": generation.number,
                     "runtime_state": state,
+                    "effective_state": effective,
+                    "subagentRunning": subagent_running,
+                    "inlineShellRunning": inline_shell_running,
                     "runtime_available": available,
                     "output": output,
                     "chat": read_chat(&chat_path(&runtime, &id)?)?,
@@ -208,7 +214,10 @@ impl Settings {
                 if !available {
                     return Err(unavailable());
                 }
-                serde_json::to_value(send_chat(&runtime, &id, generation.number, message)?)?
+                let mut entry =
+                    serde_json::to_value(send_chat(&runtime, &id, generation.number, message)?)?;
+                entry["delivered"] = json!(true);
+                entry
             }
             ("POST", "rebirth") => {
                 if !available {

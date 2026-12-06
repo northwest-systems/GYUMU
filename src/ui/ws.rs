@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use tungstenite::{Error, Message, WebSocket, protocol::Role};
 use uuid::Uuid;
 
+use crate::core::error::GyumuError;
+
 use super::pty_hub::PtyBridge;
 use super::{BASE64, GYUMU_VERSION, UI_VERSION, shutdown::Shutdown};
 
@@ -47,10 +49,6 @@ impl WsHub {
                 guard.remove(&client);
             }
         }
-    }
-
-    pub(super) fn reconcile_pty(&self, live_ids: &std::collections::HashSet<String>) {
-        self.bridge.reconcile_live(live_ids);
     }
 
     pub(super) fn serve(
@@ -180,11 +178,19 @@ impl Attachment<'_> {
                 if let Some(previous) = self.detach() {
                     send(ws, json!({"type": "pty.detached", "target": previous}))?;
                 }
-                if self.bridge.attach(self.client, &target).is_ok() {
-                    self.target = Some(target.clone());
-                    send(ws, json!({"type": "pty.attached", "target": target}))
-                } else {
-                    pty_error(ws)
+                match self.bridge.attach(self.client, &target) {
+                    Ok(()) => {
+                        self.target = Some(target.clone());
+                        send(ws, json!({"type": "pty.attached", "target": target}))
+                    }
+                    Err(GyumuError::NotFound(_)) => send(
+                        ws,
+                        json!({
+                            "type": "pty.error", "target": target, "code": "not_found",
+                            "message": "PTY target not found.",
+                        }),
+                    ),
+                    Err(_) => pty_error(ws),
                 }
             }
             Ok(ClientMessage::Detach) => {

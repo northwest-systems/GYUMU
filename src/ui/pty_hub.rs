@@ -2,17 +2,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
-use std::thread;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::core::error::{GyumuError, Result};
-use crate::terminal::osc7501::OscBypassExtractor;
 
 use super::BASE64;
 use super::settings::Settings;
@@ -39,34 +40,48 @@ pub trait PtyBridge: Send + Sync {
     fn detach(&self, client: Uuid, target: &str);
     fn input(&self, client: Uuid, target: &str, data: &str) -> Result<()>;
     fn resize(&self, client: Uuid, target: &str, cols: u16, rows: u16) -> Result<()>;
-    fn reconcile_live(&self, _live_ids: &HashSet<String>) {}
 }
 
-struct LivePtySession {
-    master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
-    ring: Arc<Mutex<Vec<u8>>>,
-    subscribers: Arc<Mutex<HashSet<Uuid>>>,
+const INPUT_QUEUE: usize = 32;
+const CHAT_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const PTY_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+struct PtyInput {
+    data: String,
+    confirmation: Option<(Instant, mpsc::Sender<bool>)>,
+}
+
+#[derive(Default)]
+struct PtyOutput {
+    ring: String,
+    subscribers: HashSet<Uuid>,
+    exited: bool,
+}
+
+pub(super) struct LivePtySession {
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    writer: mpsc::SyncSender<PtyInput>,
+    output: Arc<Mutex<PtyOutput>>,
     alive: Arc<AtomicBool>,
+    stop: mpsc::Sender<()>,
+    worker: JoinHandle<()>,
 }
 
 impl LivePtySession {
-    fn write_input(&mut self, data: &str) -> Result<()> {
-        self.writer.write_all(data.as_bytes())?;
-        self.writer.flush()?;
-        Ok(())
+    fn stop(&self) {
+        self.alive.store(false, Ordering::Release);
+        let _ = self.stop.send(());
     }
 
-    fn terminate(&mut self) {
-        self.alive.store(false, Ordering::SeqCst);
-        let _ = self.child.kill();
+    pub(super) fn join(self) {
+        drop(self.writer);
+        let _ = self.worker.join();
     }
 }
 
 pub(super) struct PortablePtyHub {
     settings: Arc<Mutex<Settings>>,
-    hub: Mutex<Option<Arc<WsHub>>>,
+    hub: Mutex<Weak<WsHub>>,
     sessions: Mutex<HashMap<String, LivePtySession>>,
 }
 
@@ -74,42 +89,105 @@ impl PortablePtyHub {
     pub(super) fn new(settings: Arc<Mutex<Settings>>) -> Self {
         Self {
             settings,
-            hub: Mutex::new(None),
+            hub: Mutex::new(Weak::new()),
             sessions: Mutex::new(HashMap::new()),
         }
     }
 
-    pub(super) fn bind_hub(&self, hub: Arc<WsHub>) {
-        *self.hub.lock().unwrap() = Some(hub);
+    pub(super) fn bind_hub(&self, hub: Weak<WsHub>) {
+        *self.hub.lock().unwrap() = hub;
     }
 
-    fn ws_hub(&self) -> Option<Arc<WsHub>> {
-        self.hub.lock().unwrap().clone()
-    }
-
-    pub(super) fn send_workspace_chat(&self, target: &str, message: &str) {
-        let mut sessions = self.sessions.lock().unwrap();
-        if let Some(session) = sessions
-            .get_mut(target)
-            .filter(|session| session.alive.load(Ordering::Relaxed))
+    fn input_sender(
+        &self,
+        client: Option<Uuid>,
+        target: &str,
+    ) -> Result<mpsc::SyncSender<PtyInput>> {
+        let not_found = || GyumuError::NotFound(format!("active PTY session '{target}'"));
+        let (writer, output) = {
+            let sessions = self.sessions.lock().unwrap();
+            let session = sessions
+                .get(target)
+                .filter(|session| session.alive.load(Ordering::Acquire))
+                .ok_or_else(not_found)?;
+            (
+                session.writer.clone(),
+                client.map(|_| Arc::clone(&session.output)),
+            )
+        };
+        if let Some((client, output)) = client.zip(output)
+            && !output.lock().unwrap().subscribers.contains(&client)
         {
-            let enter = if cfg!(windows) { '\r' } else { '\n' };
-            if session.write_input(&format!("{message}{enter}")).is_err() {
-                tracing::warn!("Could not send workspace chat to its PTY");
-            }
+            return Err(not_found());
+        }
+        Ok(writer)
+    }
+
+    pub(super) fn send_workspace_chat(&self, target: &str, message: &str) -> bool {
+        let Ok(writer) = self.input_sender(None, target) else {
+            return false;
+        };
+        let enter = if cfg!(windows) { '\r' } else { '\n' };
+        let (sent, result) = mpsc::channel();
+        let deadline = Instant::now() + CHAT_WRITE_TIMEOUT;
+        writer
+            .try_send(PtyInput {
+                data: format!("{message}{enter}"),
+                confirmation: Some((deadline, sent)),
+            })
+            .is_ok()
+            && result
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(false)
+    }
+
+    pub(super) fn remove_stopped(&self, live_ids: &HashSet<String>) -> Vec<LivePtySession> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let stopped: Vec<_> = sessions
+            .keys()
+            .filter(|target| !live_ids.contains(*target))
+            .cloned()
+            .collect();
+        stopped
+            .into_iter()
+            .filter_map(|target| {
+                let session = sessions.remove(&target)?;
+                let mut output = session.output.lock().unwrap();
+                if let Some(hub) = self.hub.lock().unwrap().upgrade() {
+                    let event = json!({
+                        "type": "pty.detached", "target": target, "reason": "session_stopped",
+                    });
+                    for client in output.subscribers.drain() {
+                        hub.send_to_client(client, event.clone());
+                    }
+                }
+                drop(output);
+                session.stop();
+                Some(session)
+            })
+            .collect()
+    }
+
+    pub(super) fn shutdown_all(&self) {
+        let sessions = std::mem::take(&mut *self.sessions.lock().unwrap());
+        for session in sessions.values() {
+            session.stop();
+        }
+        for session in sessions.into_values() {
+            session.join();
         }
     }
 
     fn spawn_session(&self, target: &str, spec: PtyLaunchSpec) -> Result<LivePtySession> {
-        let pty_system = native_pty_system();
-        let pair = pty_system
+        let pty_error = |err: &dyn std::fmt::Display| std::io::Error::other(err.to_string());
+        let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 28,
                 cols: 100,
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|err| GyumuError::Io(std::io::Error::other(err.to_string())))?;
+            .map_err(|err| pty_error(&err))?;
 
         let mut cmd = build_shell_command(spec.command.as_deref());
         cmd.cwd(strip_windows_verbatim(&spec.workdir));
@@ -119,233 +197,314 @@ impl PortablePtyHub {
         }
         cmd.env_remove("GYUMU_LEASE_TOKEN");
 
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|err| GyumuError::Io(std::io::Error::other(err.to_string())))?;
-        drop(pair.slave);
-
+        #[cfg(unix)]
+        set_nonblocking(&*pair.master)?;
         let mut reader = pair
             .master
             .try_clone_reader()
-            .map_err(|err| GyumuError::Io(std::io::Error::other(err.to_string())))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|err| GyumuError::Io(std::io::Error::other(err.to_string())))?;
-
-        let ring = Arc::new(Mutex::new(Vec::new()));
-        let subscribers = Arc::new(Mutex::new(HashSet::new()));
+            .map_err(|err| pty_error(&err))?;
+        let mut pty_writer = pair.master.take_writer().map_err(|err| pty_error(&err))?;
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|err| pty_error(&err))?;
+        drop(pair.slave);
+        let master = Arc::new(Mutex::new(Some(pair.master)));
+        let output = Arc::new(Mutex::new(PtyOutput::default()));
         let alive = Arc::new(AtomicBool::new(true));
+        let (writer, input) = mpsc::sync_channel::<PtyInput>(INPUT_QUEUE);
+        let (stop, stopped) = mpsc::channel();
 
-        let ring_bg = Arc::clone(&ring);
-        let subs_bg = Arc::clone(&subscribers);
-        let alive_bg = Arc::clone(&alive);
-        let target_bg = target.to_owned();
-        let hub_bg = self.ws_hub();
+        let writer_alive = Arc::clone(&alive);
+        let writer_thread = thread::spawn(move || {
+            while writer_alive.load(Ordering::Acquire) {
+                let input = match input.recv_timeout(PTY_POLL_INTERVAL) {
+                    Ok(input) => input,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                let deadline = input.confirmation.as_ref().map(|(deadline, _)| *deadline);
+                let sent = write_pty(
+                    &mut pty_writer,
+                    input.data.as_bytes(),
+                    &writer_alive,
+                    deadline,
+                );
+                if let Some((_, confirmation)) = input.confirmation {
+                    let _ = confirmation.send(sent);
+                }
+            }
+        });
+
+        let reader_output = Arc::clone(&output);
+        let reader_alive = Arc::clone(&alive);
+        let reader_target = target.to_owned();
+        let hub = self.hub.lock().unwrap().clone();
+        let reader_hub = hub.clone();
         let settings = Arc::clone(&self.settings);
-
-        thread::spawn(move || {
+        let reader_thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
-            let mut extractor = OscBypassExtractor::new();
-            while alive_bg.load(Ordering::Relaxed) {
+            let mut sanitizer = TerminalOutput::default();
+            let mut mask = SecretMask::new(std::env::var("GYUMU_LEASE_TOKEN").ok());
+            #[cfg(unix)]
+            let mut remaining_after_exit = RING_LIMIT;
+            loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(count) => {
-                        let raw = &buf[..count];
-                        let oscs = extractor.feed(raw);
-                        if let Some(hub) = hub_bg.as_ref() {
-                            for seq in oscs {
-                                if let Some((protocol, payload)) = parse_osc_sequence(&seq) {
-                                    hub.broadcast(json!({
-                                        "type": "osc",
-                                        "target": target_bg,
-                                        "protocol": protocol,
-                                        "payload": payload,
-                                    }));
-                                    if protocol == "osc7577"
-                                        && let Some(message) = decode_osc7577_chat_message(&payload)
-                                    {
-                                        match settings
-                                            .lock()
-                                            .unwrap()
-                                            .record_osc7577_reply(&target_bg, message)
+                        let (plain, sequences) = sanitizer.feed(&buf[..count]);
+                        for seq in sequences {
+                            let Some((protocol, payload)) = parse_osc_sequence(&seq) else {
+                                continue;
+                            };
+                            if let Some(hub) = reader_hub.upgrade() {
+                                if protocol == "osc7577" {
+                                    if let Some(message) = decode_osc7577_chat_message(&payload) {
+                                        let message = super::settings::display_text(message);
                                         {
-                                            Ok(Some(entry)) => hub.broadcast(json!({
-                                                "type": "chat.reply",
-                                                "target": target_bg,
-                                                "entry": entry,
-                                            })),
-                                            Ok(None) => {}
-                                            Err(_) => {
-                                                tracing::warn!("Could not store OSC 7577 reply")
+                                            let output = reader_output.lock().unwrap();
+                                            let event = json!({
+                                                "type": "osc", "target": reader_target, "protocol": protocol,
+                                                "payload": message,
+                                            });
+                                            for &client in &output.subscribers {
+                                                hub.send_to_client(client, event.clone());
                                             }
                                         }
+                                        let entry = settings
+                                            .lock()
+                                            .unwrap()
+                                            .record_osc7577_reply(&reader_target, message);
+                                        match entry {
+                                            Ok(Some(entry)) => hub.broadcast(json!({
+                                                "type": "chat.reply", "target": reader_target, "entry": entry,
+                                            })),
+                                            Ok(None) => {}
+                                            Err(_) => tracing::warn!("Could not store OSC 7577 reply"),
+                                        }
                                     }
+                                } else {
+                                    hub.broadcast(json!({
+                                        "type": "osc", "target": reader_target, "protocol": protocol,
+                                        "payload": super::settings::display_text(payload),
+                                    }));
                                 }
                             }
                         }
-                        let clean = sanitize_terminal_output(raw);
-                        if clean.is_empty() {
-                            continue;
-                        }
-                        {
-                            let mut guard = ring_bg.lock().unwrap();
-                            guard.extend_from_slice(clean.as_bytes());
-                            if guard.len() > RING_LIMIT {
-                                let drain = guard.len() - RING_LIMIT;
-                                guard.drain(..drain);
+                        publish_output(
+                            &reader_output,
+                            &reader_hub,
+                            &reader_target,
+                            mask.feed(&plain),
+                        );
+                        #[cfg(unix)]
+                        if !reader_alive.load(Ordering::Acquire) {
+                            remaining_after_exit = remaining_after_exit.saturating_sub(count);
+                            if remaining_after_exit == 0 {
+                                break;
                             }
                         }
-                        let text = clean;
-                        if let Some(hub) = hub_bg.as_ref() {
-                            let clients: Vec<Uuid> =
-                                subs_bg.lock().unwrap().iter().copied().collect();
-                            if !clients.is_empty() {
-                                let event = json!({
-                                    "type": "pty.out",
-                                    "target": target_bg,
-                                    "data": text,
-                                });
-                                for client in clients {
-                                    hub.send_to_client(client, event.clone());
-                                }
-                            }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        if !reader_alive.load(Ordering::Acquire) {
+                            break;
                         }
+                        thread::sleep(PTY_POLL_INTERVAL);
                     }
                     Err(_) => break,
                 }
             }
-            alive_bg.store(false, Ordering::SeqCst);
+            let text = mask.feed(&sanitizer.finish()) + &mask.finish();
+            publish_output(&reader_output, &reader_hub, &reader_target, text);
         });
 
+        let worker_master = Arc::clone(&master);
+        let worker_alive = Arc::clone(&alive);
+        let worker_output = Arc::clone(&output);
+        let target = target.to_owned();
+        let worker = thread::spawn(move || {
+            loop {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                if stopped.recv_timeout(PTY_POLL_INTERVAL) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    let _ = child.kill();
+                    break;
+                }
+            }
+            let _ = child.wait();
+            worker_alive.store(false, Ordering::Release);
+            // ConPTY closes its pipes while the reader is still draining them.
+            let master = worker_master.lock().unwrap().take();
+            drop(master);
+            let _ = writer_thread.join();
+            let _ = reader_thread.join();
+            let mut output = worker_output.lock().unwrap();
+            output.exited = true;
+            if let Some(hub) = hub.upgrade() {
+                let event = json!({ "type": "pty.exit", "target": target });
+                for client in output.subscribers.drain() {
+                    hub.send_to_client(client, event.clone());
+                }
+            }
+        });
         Ok(LivePtySession {
-            master: pair.master,
+            master,
             writer,
-            child,
-            ring,
-            subscribers,
+            output,
             alive,
+            stop,
+            worker,
         })
     }
 }
 
 impl PtyBridge for PortablePtyHub {
     fn attach(&self, client: Uuid, target: &str) -> Result<()> {
-        let plan = self.settings.lock().unwrap().pty_target_plan(target)?;
-        match plan {
+        // Status changes and PTY registration both take Settings before sessions.
+        let settings = self.settings.lock().unwrap();
+        let spec = match settings.pty_target_plan(target)? {
+            PtyTargetPlan::Active(spec) => spec,
             PtyTargetPlan::Stopped => {
-                return Err(GyumuError::InvalidArgument(
-                    "Session is stopped for this status.".into(),
-                ));
+                return Err(GyumuError::InvalidArgument("Session is stopped.".into()));
             }
             PtyTargetPlan::Unknown => {
-                return Ok(());
+                return Err(GyumuError::NotFound(format!("PTY target '{target}'")));
             }
-            PtyTargetPlan::Active(spec) => {
-                let mut sessions = self.sessions.lock().unwrap();
-                let need_spawn = sessions
-                    .get(target)
-                    .is_none_or(|session| !session.alive.load(Ordering::Relaxed));
-                if need_spawn {
-                    if let Some(mut old) = sessions.remove(target) {
-                        old.terminate();
-                    }
-                    let session = self.spawn_session(target, spec)?;
-                    sessions.insert(target.to_owned(), session);
-                }
-                let Some(session) = sessions.get(target) else {
-                    return Err(GyumuError::NotFound(format!("pty session '{target}'")));
-                };
-                session.subscribers.lock().unwrap().insert(client);
-                let snapshot = {
-                    let guard = session.ring.lock().unwrap();
-                    if guard.is_empty() {
-                        None
-                    } else {
-                        Some(String::from_utf8_lossy(&guard).into_owned())
-                    }
-                };
-                if let (Some(hub), Some(data)) = (self.ws_hub(), snapshot) {
-                    hub.send_to_client(
-                        client,
-                        json!({
-                            "type": "pty.out",
-                            "target": target,
-                            "data": data,
-                            "snapshot": true,
-                        }),
-                    );
-                }
-                Ok(())
-            }
-        }
-    }
-
-    fn detach(&self, client: Uuid, target: &str) {
-        let sessions = self.sessions.lock().unwrap();
-        if let Some(session) = sessions.get(target) {
-            session.subscribers.lock().unwrap().remove(&client);
-        }
-    }
-
-    fn input(&self, _client: Uuid, target: &str, data: &str) -> Result<()> {
+        };
         let mut sessions = self.sessions.lock().unwrap();
-        let Some(session) = sessions.get_mut(target) else {
-            return Ok(());
-        };
-        if !session.alive.load(Ordering::Relaxed) {
-            return Err(GyumuError::InvalidArgument("PTY session exited.".into()));
+        if super::shutdown::Shutdown.requested() {
+            return Err(GyumuError::InvalidArgument("Server is stopping.".into()));
         }
-        session.write_input(data)
-    }
-
-    fn resize(&self, _client: Uuid, target: &str, cols: u16, rows: u16) -> Result<()> {
-        let sessions = self.sessions.lock().unwrap();
-        let Some(session) = sessions.get(target) else {
-            return Ok(());
+        let retired = if sessions
+            .get(target)
+            .is_none_or(|session| !session.alive.load(Ordering::Acquire))
+        {
+            let session = self.spawn_session(target, spec)?;
+            sessions.insert(target.to_owned(), session)
+        } else {
+            None
         };
-        let _ = session.master.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        let mut output = sessions[target].output.lock().unwrap();
+        if !output.exited {
+            output.subscribers.insert(client);
+        }
+        if let Some(hub) = self.hub.lock().unwrap().upgrade() {
+            if !output.ring.is_empty() {
+                hub.send_to_client(
+                    client,
+                    json!({
+                        "type": "pty.out", "target": target, "data": output.ring, "snapshot": true,
+                    }),
+                );
+            }
+            if output.exited {
+                hub.send_to_client(client, json!({ "type": "pty.exit", "target": target }));
+            }
+        }
+        drop(output);
+        drop(sessions);
+        drop(settings);
+        if let Some(retired) = retired {
+            retired.join();
+        }
         Ok(())
     }
 
-    fn reconcile_live(&self, live_ids: &HashSet<String>) {
-        let mut sessions = self.sessions.lock().unwrap();
-        let stopped: Vec<String> = sessions
-            .keys()
-            .filter(|id| !live_ids.contains(*id))
-            .cloned()
-            .collect();
-        for id in stopped {
-            if let Some(mut session) = sessions.remove(&id) {
-                session.terminate();
-                if let Some(hub) = self.ws_hub() {
-                    let clients: Vec<Uuid> = session.subscribers.lock().unwrap().drain().collect();
-                    let event: Value = json!({
-                        "type": "pty.detached",
-                        "target": id,
-                        "reason": "session_stopped",
-                    });
-                    for client in clients {
-                        hub.send_to_client(client, event.clone());
-                    }
-                }
-            }
+    fn detach(&self, client: Uuid, target: &str) {
+        if let Some(session) = self.sessions.lock().unwrap().get(target) {
+            session.output.lock().unwrap().subscribers.remove(&client);
         }
+    }
+
+    fn input(&self, client: Uuid, target: &str, data: &str) -> Result<()> {
+        self.input_sender(Some(client), target)?
+            .try_send(PtyInput {
+                data: data.to_owned(),
+                confirmation: None,
+            })
+            .map_err(|_| GyumuError::Conflict("PTY input queue unavailable.".into()))
+    }
+
+    fn resize(&self, client: Uuid, target: &str, cols: u16, rows: u16) -> Result<()> {
+        let master = {
+            let sessions = self.sessions.lock().unwrap();
+            let session = sessions
+                .get(target)
+                .filter(|session| session.output.lock().unwrap().subscribers.contains(&client))
+                .ok_or_else(|| GyumuError::NotFound(format!("PTY session '{target}'")))?;
+            Arc::clone(&session.master)
+        };
+        let master = master.lock().unwrap();
+        let master = master
+            .as_ref()
+            .ok_or_else(|| GyumuError::NotFound(format!("PTY session '{target}'")))?;
+        master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|err| std::io::Error::other(err.to_string()).into())
     }
 }
 
-impl Drop for PortablePtyHub {
-    fn drop(&mut self) {
-        if let Ok(mut sessions) = self.sessions.lock() {
-            for (_, mut session) in sessions.drain() {
-                session.terminate();
+#[cfg(unix)]
+fn set_nonblocking(master: &dyn MasterPty) -> std::io::Result<()> {
+    let fd = master
+        .as_raw_fd()
+        .ok_or_else(|| std::io::Error::other("PTY file descriptor unavailable"))?;
+    // The cloned reader and writer share the master's open file description.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn write_pty(
+    writer: &mut impl Write,
+    mut data: &[u8],
+    alive: &AtomicBool,
+    deadline: Option<Instant>,
+) -> bool {
+    while !data.is_empty() {
+        if !alive.load(Ordering::Acquire)
+            || deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return false;
+        }
+        match writer.write(data) {
+            Ok(0) => return false,
+            Ok(count) => data = &data[count..],
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(PTY_POLL_INTERVAL)
             }
+            Err(_) => return false,
+        }
+    }
+    writer.flush().is_ok()
+}
+
+fn publish_output(output: &Mutex<PtyOutput>, hub: &Weak<WsHub>, target: &str, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    let mut output = output.lock().unwrap();
+    output.ring.push_str(&text);
+    if output.ring.len() > RING_LIMIT {
+        let start = output
+            .ring
+            .ceil_char_boundary(output.ring.len() - RING_LIMIT);
+        output.ring.drain(..start);
+    }
+    if let Some(hub) = hub.upgrade() {
+        let event = json!({ "type": "pty.out", "target": target, "data": text });
+        for &client in &output.subscribers {
+            hub.send_to_client(client, event.clone());
         }
     }
 }
@@ -456,75 +615,234 @@ fn decode_base64_utf8(encoded: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Strip ANSI / VT100 escape sequences (CSI, OSC, DCS, 2-byte ESC) so plain `<pre>`
-/// displays clean readable UTF-8 text without `□[?25l` / `□[K` artifacts.
-fn sanitize_terminal_output(bytes: &[u8]) -> String {
-    let mut clean = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == 0x1b {
-            if i + 1 >= bytes.len() {
-                break;
-            }
-            match bytes[i + 1] {
-                // CSI: ESC [ ... final byte 0x40..=0x7E
-                b'[' => {
-                    i += 2;
-                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                        i += 1;
+#[derive(Default)]
+enum EscapeState {
+    #[default]
+    Text,
+    Esc,
+    Intermediate,
+    Csi,
+    ControlString {
+        osc: bool,
+        escaped: bool,
+    },
+}
+
+#[derive(Default)]
+struct TerminalOutput {
+    state: EscapeState,
+    utf8: Vec<u8>,
+    osc: Vec<u8>,
+}
+
+impl TerminalOutput {
+    fn feed(&mut self, bytes: &[u8]) -> (String, Vec<Vec<u8>>) {
+        let mut sequences = Vec::new();
+        for &byte in bytes {
+            match self.state {
+                EscapeState::Text => match byte {
+                    0x1b => self.state = EscapeState::Esc,
+                    b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff => self.utf8.push(byte),
+                    _ => {}
+                },
+                EscapeState::Esc => match byte {
+                    b'[' => self.state = EscapeState::Csi,
+                    b']' | b'P' | b'_' | b'^' | b'X' => {
+                        self.osc.clear();
+                        self.osc.extend_from_slice(b"\x1b]");
+                        self.state = EscapeState::ControlString {
+                            osc: byte == b']',
+                            escaped: false,
+                        };
                     }
-                    if i < bytes.len() {
-                        i += 1;
+                    0x20..=0x2f => self.state = EscapeState::Intermediate,
+                    0x1b => {}
+                    _ => self.state = EscapeState::Text,
+                },
+                EscapeState::Intermediate | EscapeState::Csi => {
+                    let final_byte = if matches!(self.state, EscapeState::Csi) {
+                        0x40
+                    } else {
+                        0x30
+                    };
+                    if (final_byte..=0x7e).contains(&byte) {
+                        self.state = EscapeState::Text;
+                    } else if byte == 0x1b {
+                        self.state = EscapeState::Esc;
                     }
                 }
-                // OSC / DCS / APC / PM / SOS: terminated by BEL or ST (ESC \)
-                b']' | b'P' | b'_' | b'^' | b'X' => {
-                    i += 2;
-                    while i < bytes.len() {
-                        if bytes[i] == 0x07 {
-                            i += 1;
-                            break;
+                EscapeState::ControlString { osc, escaped } => {
+                    if (osc && byte == 0x07) || (escaped && byte == b'\\') {
+                        if osc && !self.osc.is_empty() {
+                            if byte == b'\\' {
+                                self.osc.push(0x1b);
+                            }
+                            self.osc.push(byte);
+                            sequences.push(std::mem::take(&mut self.osc));
                         }
-                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
-                            i += 2;
-                            break;
+                        self.state = EscapeState::Text;
+                    } else {
+                        if osc && !self.osc.is_empty() {
+                            if escaped || self.osc.len() == 64 * 1024 {
+                                self.osc.clear();
+                            } else if byte != 0x1b {
+                                self.osc.push(byte);
+                            }
                         }
-                        i += 1;
+                        self.state = EscapeState::ControlString {
+                            osc,
+                            escaped: byte == 0x1b && (osc || !escaped),
+                        };
                     }
                 }
-                // Charset designation: ESC ( X, ESC ) X, etc.
-                b'(' | b')' | b'*' | b'+' => {
-                    i = (i + 3).min(bytes.len());
+            }
+        }
+        let mut text = String::new();
+        let mut remaining = self.utf8.as_slice();
+        while !remaining.is_empty() {
+            match std::str::from_utf8(remaining) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    remaining = &[];
                 }
-                // 2-byte ESC sequence
-                _ => {
-                    i = (i + 2).min(bytes.len());
+                Err(error) => {
+                    let (valid, invalid) = remaining.split_at(error.valid_up_to());
+                    text.push_str(std::str::from_utf8(valid).unwrap());
+                    remaining = invalid;
+                    let Some(len) = error.error_len() else { break };
+                    text.push('\u{fffd}');
+                    remaining = &invalid[len..];
                 }
             }
-            continue;
         }
-        if b == b'\r' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                i += 1;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-        if b == 0x07 || (b < 0x20 && b != b'\n' && b != b'\t') {
-            i += 1;
-            continue;
-        }
-        clean.push(b);
-        i += 1;
+        let consumed = self.utf8.len() - remaining.len();
+        self.utf8.drain(..consumed);
+        (text, sequences)
     }
-    String::from_utf8_lossy(&clean).into_owned()
+
+    fn finish(&mut self) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut self.utf8)).into_owned()
+    }
+}
+
+const SECRET_PREFIXES: &[&str] = &[
+    "GYUMU_LEASE_TOKEN=",
+    "sk-proj-",
+    "sk-ant-",
+    "ghp_",
+    "gho_",
+    "github_pat_",
+    "AIzaSy",
+    "AKIA",
+    "xoxb-",
+    "xoxp-",
+    "Bearer ",
+    "bearer ",
+];
+
+struct SecretMask {
+    lease: Option<String>,
+    pending: String,
+    masking: bool,
+    word_boundary: bool,
+}
+
+impl SecretMask {
+    fn new(lease: Option<String>) -> Self {
+        Self {
+            lease: lease.filter(|token| !token.is_empty()),
+            pending: String::new(),
+            masking: false,
+            word_boundary: true,
+        }
+    }
+
+    fn feed(&mut self, text: &str) -> String {
+        let mut redacted = String::new();
+        for ch in text.chars() {
+            if self.masking {
+                if ch.is_whitespace()
+                    || matches!(ch, '"' | '\'' | ',' | ';' | ')' | '(' | '<' | '>')
+                {
+                    self.masking = false;
+                } else {
+                    continue;
+                }
+            }
+            self.pending.push(ch);
+            while !self.pending.is_empty() {
+                let exact = self.lease.as_deref() == Some(&self.pending);
+                let prefix = SECRET_PREFIXES.contains(&self.pending.as_str())
+                    || (self.word_boundary && self.pending == "sk-");
+                if exact || prefix {
+                    redacted.push_str("[hidden credential-like value]");
+                    self.pending.clear();
+                    self.masking = prefix;
+                    self.word_boundary = false;
+                } else if self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.starts_with(&self.pending))
+                    || SECRET_PREFIXES
+                        .iter()
+                        .any(|prefix| prefix.starts_with(&self.pending))
+                    || (self.word_boundary && "sk-".starts_with(&self.pending))
+                {
+                    break;
+                } else {
+                    let first = self.pending.chars().next().unwrap();
+                    redacted.push(first);
+                    self.pending.drain(..first.len_utf8());
+                    self.word_boundary = !first.is_alphanumeric() && first != '_';
+                }
+            }
+        }
+        redacted
+    }
+
+    fn finish(&mut self) -> String {
+        std::mem::take(&mut self.pending)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::decode_osc7577_chat_message;
+    use super::{SecretMask, TerminalOutput, decode_osc7577_chat_message, parse_osc_sequence};
+
+    #[test]
+    fn preserves_utf8_and_control_sequences_at_every_read_boundary() {
+        let input = "あ\x1b[31mい\x1b(B\x1b]0;secret title\x07\x1b]7577;応答\x1b\\\x1bPconcealed\x1b\\\r\nう";
+        for split in 0..=input.len() {
+            let mut output = TerminalOutput::default();
+            let (left, mut sequences) = output.feed(&input.as_bytes()[..split]);
+            let (right, trailing) = output.feed(&input.as_bytes()[split..]);
+            assert_eq!(left + &right + &output.finish(), "あい\nう", "{split}");
+            sequences.extend(trailing);
+            assert_eq!(sequences.len(), 2, "{split}");
+            assert_eq!(parse_osc_sequence(&sequences[0]), None);
+            assert_eq!(
+                parse_osc_sequence(&sequences[1]),
+                Some(("osc7577", "応答".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn masks_terminal_secrets_split_across_reads_and_ansi_sequences() {
+        let input = b"before sk-\x1b[32mproj-fake-token ghp_fake gho_fake lease-fixture GYUMU_LEASE_TOKEN=another after";
+        let hidden = "[hidden credential-like value]";
+        for split in 0..=input.len() {
+            let mut output = TerminalOutput::default();
+            let mut mask = SecretMask::new(Some("lease-fixture".into()));
+            let left = mask.feed(&output.feed(&input[..split]).0);
+            let right = mask.feed(&output.feed(&input[split..]).0);
+            assert_eq!(
+                left + &right + &mask.finish(),
+                format!("before {hidden} {hidden} {hidden} {hidden} {hidden} after"),
+                "{split}"
+            );
+        }
+    }
 
     #[test]
     fn decodes_plain_and_structured_osc7577_chat_messages() {

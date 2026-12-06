@@ -486,6 +486,7 @@ fn t03_t15_t19_split_is_independent_respects_limits_and_supports_scope_convergen
         equipped_tool_ids: vec![],
     };
     cfg.policy.allow_split = true;
+    cfg.policy.allow_auto_split = true;
     h.rt.profiles
         .create_profile(&prof_id, &cfg, "# SOUL tight", "# MEMORY")
         .unwrap();

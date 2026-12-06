@@ -30,6 +30,10 @@ struct Body {
     persona_id: ProfileId,
     name: String,
     status: BodyStatus,
+    #[serde(default, rename = "subagentRunning")]
+    subagent_running: bool,
+    #[serde(default, rename = "inlineShellRunning")]
+    inline_shell_running: bool,
     generation: u32,
     chat: Vec<Message>,
 }
@@ -40,9 +44,16 @@ enum BodyStatus {
     Todo,
     Running,
     Waiting,
+    Ask,
     Blocked,
     Done,
     Cancelled,
+}
+
+impl BodyStatus {
+    fn stopped(self) -> bool {
+        matches!(self, Self::Blocked | Self::Done | Self::Cancelled)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,6 +261,10 @@ struct NewBody {
     #[serde(alias = "agent_id")]
     persona_id: String,
     status: Option<BodyStatus>,
+    #[serde(default, rename = "subagentRunning")]
+    subagent_running: bool,
+    #[serde(default, rename = "inlineShellRunning")]
+    inline_shell_running: bool,
 }
 
 #[derive(Deserialize)]
@@ -257,6 +272,10 @@ struct NewBody {
 struct BodyEdit {
     name: Option<String>,
     status: Option<BodyStatus>,
+    #[serde(rename = "subagentRunning")]
+    subagent_running: Option<bool>,
+    #[serde(rename = "inlineShellRunning")]
+    inline_shell_running: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -299,16 +318,33 @@ impl Settings {
         atomic_write(&path, &serde_json::to_vec_pretty(workspace)?)
     }
 
-    pub(super) fn workspace_body_chat(&self, id: &str, body: &Value) -> Result<Option<Value>> {
+    pub(super) fn workspace_body_chat(
+        &self,
+        team_id: Option<&str>,
+        id: &str,
+        body: Value,
+        deliver: impl Fn(&str, &str) -> bool,
+    ) -> Result<Option<Value>> {
         let mut workspace = self.load_workspace()?;
-        let Some(target) = workspace.body_mut(id) else {
+        let Some(target) = workspace
+            .teams
+            .iter_mut()
+            .filter(|team| team_id.is_none_or(|id| team.id == id))
+            .flat_map(|team| &mut team.bodies)
+            .find(|body| body.id == id)
+        else {
             return Ok(None);
         };
-        check_editable(body)?;
-        let request: ChatRequest = serde_json::from_value(body.clone())?;
-        let entry = added(&mut target.chat, request.into_entry()?)?;
+        check_editable(&body)?;
+        let request: ChatRequest = serde_json::from_value(body)?;
+        let entry = request.into_entry()?;
+        if target.status.stopped() || !deliver(id, &entry.message) {
+            return Ok(Some(json!({ "delivered": false })));
+        }
+        let mut response = added(&mut target.chat, entry)?;
         self.save_workspace(&workspace)?;
-        Ok(Some(entry))
+        response["delivered"] = json!(true);
+        Ok(Some(response))
     }
 
     pub(in crate::ui) fn record_osc7577_reply(
@@ -335,7 +371,10 @@ impl Settings {
                     BodyStatus::Blocked | BodyStatus::Done | BodyStatus::Cancelled => {
                         Ok(PtyTargetPlan::Stopped)
                     }
-                    BodyStatus::Todo | BodyStatus::Running | BodyStatus::Waiting => {
+                    BodyStatus::Todo
+                    | BodyStatus::Running
+                    | BodyStatus::Waiting
+                    | BodyStatus::Ask => {
                         let mut env = BTreeMap::new();
                         env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
                         env.insert("GYUMU_BODY_ID".into(), body.id.clone());
@@ -374,10 +413,7 @@ impl Settings {
         let mut live = HashSet::new();
         for team in &workspace.teams {
             for body in &team.bodies {
-                if matches!(
-                    body.status,
-                    BodyStatus::Todo | BodyStatus::Running | BodyStatus::Waiting
-                ) {
+                if !body.status.stopped() {
                     live.insert(body.id.clone());
                 }
             }
@@ -397,11 +433,30 @@ impl Settings {
         let mut workspace = self.load_workspace()?;
         let mut view = match (method, path) {
             ("GET", "/api/workspace") => {
+                let observed = self.observed_bodies().unwrap_or_default();
+                let observed_by_id: BTreeMap<_, _> = observed
+                    .iter()
+                    .map(|row| (row.id.to_string(), row))
+                    .collect();
+                for body in workspace.teams.iter_mut().flat_map(|team| &mut team.bodies) {
+                    if let Some(row) = observed_by_id
+                        .get(&body.id)
+                        .filter(|row| row.generation == body.generation)
+                    {
+                        body.subagent_running = row.subagent_running;
+                        body.inline_shell_running = row.inline_shell_running;
+                        if !body.status.stopped()
+                            && row.effective_state == crate::core::model::RuntimeState::Running
+                        {
+                            body.status = BodyStatus::Running;
+                        }
+                    }
+                }
                 json!({
                     "versions": {"gyumu": super::super::GYUMU_VERSION, "ui": super::super::UI_VERSION},
                     "teams": workspace.teams,
                     "library": workspace.library,
-                    "personas": self.persona_summaries(true)?,
+                    "personas": self.persona_summaries(true, &observed)?,
                     "secretary": workspace.secretary_view(),
                     "unread_notifications": workspace.unread(),
                 })
@@ -526,6 +581,8 @@ impl Workspace {
                         persona_id,
                         name,
                         status: request.status.unwrap_or(BodyStatus::Todo),
+                        subagent_running: request.subagent_running,
+                        inline_shell_running: request.inline_shell_running,
                         generation: 1,
                         chat: vec![],
                     },
@@ -629,13 +686,15 @@ impl Workspace {
 
 impl Team {
     fn running(&self) -> bool {
-        self.bodies
+        self.bodies.iter().any(|body| {
+            !body.status.stopped()
+                && (body.status == BodyStatus::Running
+                    || body.subagent_running
+                    || body.inline_shell_running)
+        }) || self
+            .machines
             .iter()
-            .any(|body| body.status == BodyStatus::Running)
-            || self
-                .machines
-                .iter()
-                .any(|machine| machine.fields.status == Some(MachineStatus::Running))
+            .any(|machine| machine.fields.status == Some(MachineStatus::Running))
     }
 
     fn change(&mut self, method: &str, path: &[&str], body: Value) -> Result<Value> {
@@ -648,6 +707,16 @@ impl Team {
                 }
                 if let Some(status) = edit.status {
                     target.status = status;
+                    if status.stopped() {
+                        target.subagent_running = false;
+                        target.inline_shell_running = false;
+                    }
+                }
+                if let Some(running) = edit.subagent_running {
+                    target.subagent_running = running;
+                }
+                if let Some(running) = edit.inline_shell_running {
+                    target.inline_shell_running = running;
                 }
                 Ok(json!(target))
             }
@@ -664,11 +733,6 @@ impl Team {
                 self.briefings
                     .retain(|briefing| briefing.fields.body_id != *id);
                 Ok(json!({}))
-            }
-            ("POST", ["bodies", id, "chat"]) => {
-                let target = find_mut(&mut self.bodies, id, |body| &body.id)?;
-                let request: ChatRequest = serde_json::from_value(body)?;
-                added(&mut target.chat, request.into_entry()?)
             }
             ("POST", ["machines"]) => {
                 let mut fields: MachineEdit = serde_json::from_value(body)?;

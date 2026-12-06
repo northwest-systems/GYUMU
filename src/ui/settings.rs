@@ -43,7 +43,31 @@ impl Settings {
         Ok(settings)
     }
 
-    pub(super) fn route(&self, method: &str, path: &str, body: Value) -> Result<Value> {
+    pub(super) fn route(
+        &self,
+        method: &str,
+        path: &str,
+        body: Value,
+        deliver: impl Fn(&str, &str) -> bool,
+    ) -> Result<Value> {
+        if method == "POST" {
+            let parts: Vec<_> = path.split('/').collect();
+            match parts.as_slice() {
+                ["", "api", "bodies", id, "chat"] => {
+                    if let Some(entry) =
+                        self.workspace_body_chat(None, id, body.clone(), &deliver)?
+                    {
+                        return Ok(entry);
+                    }
+                }
+                ["", "api", "teams", team, "bodies", id, "chat"] => {
+                    return self
+                        .workspace_body_chat(Some(team), id, body, &deliver)?
+                        .ok_or_else(not_found);
+                }
+                _ => {}
+            }
+        }
         match (method, path) {
             ("GET" | "PUT", "/api/project") => {
                 let path = checked(&self.project, ".gyumu/project.toml")?;
@@ -100,12 +124,6 @@ impl Settings {
             }
             _ if path.starts_with("/api/bodies/") => {
                 let path = &path["/api/bodies/".len()..];
-                if method == "POST"
-                    && let Some((id, "chat")) = path.split_once('/')
-                    && let Some(entry) = self.workspace_body_chat(id, &body)?
-                {
-                    return Ok(entry);
-                }
                 self.body(method, path, body)
             }
             _ => {
@@ -655,7 +673,7 @@ fn sensitive(text: &str) -> bool {
     })
 }
 
-fn display_text(text: String) -> String {
+pub(super) fn display_text(text: String) -> String {
     if sensitive(&text) {
         "[hidden credential-like value]".into()
     } else {
