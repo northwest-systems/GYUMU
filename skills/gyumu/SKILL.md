@@ -7,6 +7,8 @@ description: GYUMUランタイム上で純正AIエージェント自身がコン
 
 あなたは GYUMU 上で稼働する独立した個体である。以下の決定論的 CLI を用いて、コンテキスト・作業・独立セッション・長時間コマンドを自律的に管理せよ。
 
+インラインシェルとプロバイダー純正サブエージェントは原則禁止である。個体のプロファイルの `allow_inline_shell` と `allow_subagents` がそれぞれの利用を許可する。独立 Shell を起動できる LLM 個体には `allow_shell_launch` が必要で、人間オペレーターは直接起動できる。自動分岐は `allow_split` と `allow_auto_split` に従う。現在の許可はコンテキストの「GYUMU Operation Rules」で確認する。
+
 ## 1. 自身の状態と作業の登録・確認
 
 ```bash
@@ -31,7 +33,7 @@ gyumu rebirth --spec rebirth.json --json
 
 ## 3. チケット単位の分岐（split）と収束（collect）
 
-独立作業（レビュー、並列調査、別サブ作業）が必要な場合、純正サブエージェントを使わず `gyumu split` で独立セッションを生成する。
+自動分岐が許可されている場合、独立作業（レビュー、並列調査、別サブ作業）は `gyumu split` で独立セッションとして開始できる。共有作業ディレクトリを使う場合は明示的な `allow_shared_workdir` が必要である。
 
 ```bash
 gyumu split --spec split.json --json
@@ -41,7 +43,7 @@ gyumu slots context collect --scope <work_scope> --json
 
 ## 4. 独立 Shell セッション（タイムアウトを気にしない実行・監視）
 
-長時間ビルド・テスト・ログ監視・サーバー起動はツール実行タイムアウトを避けるため独立 Shell セッションに委譲する。
+起動が許可されている場合、長時間ビルド・テスト・ログ監視・サーバー起動は独立 Shell セッションで実行できる。
 
 ```bash
 gyumu shell start --label build --cmd "cargo test" --json

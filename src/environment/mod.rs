@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
 
@@ -110,9 +111,37 @@ impl LocalEnvironment {
         false
     }
 
+    pub(crate) fn has_shell_descendant(identity: &ProcessIdentity) -> bool {
+        if identity.start_time_ticks.is_none() || !Self::is_same_process(identity) {
+            return false;
+        }
+        let Ok(processes) = fs::read_dir("/proc") else {
+            return false;
+        };
+        processes.flatten().any(|entry| {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok())
+                .filter(|pid| *pid != identity.pid)
+            else {
+                return false;
+            };
+            fs::read_link(entry.path().join("exe"))
+                .ok()
+                .and_then(|path| path.file_name().map(|name| name.to_owned()))
+                .is_some_and(|name| {
+                    matches!(
+                        name.to_str(),
+                        Some("sh" | "dash" | "bash" | "zsh" | "fish" | "ksh" | "mksh" | "ash")
+                    ) && Self::is_descendant_of(pid, identity.pid)
+                })
+        })
+    }
+
     /// Proposal 9 / T26: Send signal only after verifying PID has not been reused.
     pub fn send_signal_if_same(identity: &ProcessIdentity, signal: &str) -> Result<bool> {
-        if !Self::is_same_process(identity) {
+        if identity.start_time_ticks.is_none() || !Self::is_same_process(identity) {
             return Ok(false);
         }
         let status = Command::new("kill")
@@ -131,8 +160,46 @@ impl LocalEnvironment {
     }
 
     pub fn is_wsl_windows_mount_path(path: &str) -> bool {
-        let lower = path.to_ascii_lowercase();
-        lower.starts_with("/mnt/") && lower.len() >= 7 && lower.as_bytes()[6] == b'/'
+        let mut components = path.strip_prefix("/mnt/").unwrap_or_default().split('/');
+        let drive = components.next().unwrap_or_default().as_bytes();
+        drive.len() == 1
+            && drive[0].is_ascii_alphabetic()
+            && components.next().is_some()
+            && fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|release| {
+                let release = release.trim().to_ascii_lowercase();
+                release.contains("-microsoft") || release.contains("-wsl")
+            })
+    }
+
+    pub(crate) fn is_windows_executable(path: &Path) -> bool {
+        let has_exe_suffix = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+        let Ok(mut file) = fs::File::open(path) else {
+            return has_exe_suffix;
+        };
+        let mut header = [0; 64];
+        let Ok(bytes) = file.read(&mut header) else {
+            return has_exe_suffix;
+        };
+        if bytes >= 4 && header.starts_with(b"\x7fELF") {
+            return false;
+        }
+        if header.starts_with(b"#!") {
+            return false;
+        }
+        if bytes == header.len() && header.starts_with(b"MZ") {
+            let offset = u32::from_le_bytes([header[60], header[61], header[62], header[63]]);
+            let mut signature = [0; 4];
+            if file.seek(SeekFrom::Start(u64::from(offset))).is_ok()
+                && file.read_exact(&mut signature).is_ok()
+                && signature == *b"PE\0\0"
+            {
+                return true;
+            }
+        }
+        has_exe_suffix
     }
 }
 
@@ -142,10 +209,14 @@ impl ExecutionEnvironment for LocalEnvironment {
         if !dir.exists() {
             fs::create_dir_all(dir)?;
         }
-        let canonical = fs::canonicalize(dir)
-            .unwrap_or_else(|_| dir.to_path_buf())
-            .to_string_lossy()
-            .to_string();
+        let canonical = fs::canonicalize(dir)?;
+        if !canonical.is_dir() {
+            return Err(crate::core::error::GyumuError::InvalidArgument(format!(
+                "workdir '{}' is not a directory",
+                canonical.display()
+            )));
+        }
+        let canonical = canonical.to_string_lossy().into_owned();
         Ok(EnvironmentHandle {
             workdir: canonical,
             worktree_created: false,
@@ -170,14 +241,55 @@ impl ExecutionEnvironment for LocalEnvironment {
         if !Path::new("/proc").is_dir() {
             return Ok(StopEvidence::Unknown);
         }
-        if Self::is_same_process(identity) {
-            Ok(StopEvidence::StillRunning)
-        } else {
-            Ok(StopEvidence::ConfirmedStopped)
+        let stat = match fs::read_to_string(format!("/proc/{}/stat", identity.pid)) {
+            Ok(stat) => stat,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StopEvidence::ConfirmedStopped);
+            }
+            Err(_) => return Ok(StopEvidence::Unknown),
+        };
+        let Some(fields) = stat.rsplit_once(')').map(|(_, fields)| fields.trim_start()) else {
+            return Ok(StopEvidence::Unknown);
+        };
+        if fields.starts_with("Z ") || fields.starts_with("X ") {
+            return Ok(StopEvidence::ConfirmedStopped);
+        }
+        let actual = fields
+            .split_whitespace()
+            .nth(19)
+            .and_then(|value| value.parse::<u64>().ok());
+        match (identity.start_time_ticks, actual) {
+            (Some(expected), Some(actual)) if expected == actual => Ok(StopEvidence::StillRunning),
+            (Some(_), Some(_)) => Ok(StopEvidence::ConfirmedStopped),
+            _ => Ok(StopEvidence::Unknown),
         }
     }
 
     fn cleanup(&self, _handle: &EnvironmentHandle) -> Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_pe_elf_and_shell_scripts() {
+        let temp = tempfile::tempdir().unwrap();
+        let elf = temp.path().join("linux.exe");
+        fs::write(&elf, b"\x7fELF").unwrap();
+        assert!(!LocalEnvironment::is_windows_executable(&elf));
+        let script = temp.path().join("runner.exe");
+        fs::write(&script, b"#!/bin/sh\n").unwrap();
+        assert!(!LocalEnvironment::is_windows_executable(&script));
+        let pe = temp.path().join("windows");
+        let mut header = [0_u8; 68];
+        header[..2].copy_from_slice(b"MZ");
+        header[60] = 64;
+        header[64..].copy_from_slice(b"PE\0\0");
+        fs::write(&pe, header).unwrap();
+        assert!(LocalEnvironment::is_windows_executable(&pe));
+        assert!(!LocalEnvironment::is_wsl_windows_mount_path("/mnt/1/path"));
     }
 }

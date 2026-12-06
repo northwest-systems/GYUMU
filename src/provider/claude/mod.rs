@@ -81,6 +81,8 @@ impl ProviderAdapter for ClaudeAdapter {
         Ok(ProviderObservation {
             provider_session_id: session.provider_session_id.clone(),
             context_usage_ratio: None,
+            subagent_running: false,
+            inline_shell_running: false,
         })
     }
 

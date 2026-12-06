@@ -17,11 +17,129 @@ use gyumu::provider::ProviderAdapter;
 use gyumu::provider::agy::AgyAdapter;
 use gyumu::provider::claude::ClaudeAdapter;
 use gyumu::runtime::GyumuRuntime;
+use gyumu::terminal::TerminalBackend;
 use std::collections::BTreeMap;
 use std::fs;
 use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
+
+fn active_lease(db_path: &std::path::Path, id: &str, generation: u32) -> String {
+    rusqlite::Connection::open(db_path)
+        .unwrap()
+        .query_row(
+            "SELECT lease_token FROM leases WHERE individual_id = ?1 AND generation = ?2 AND active = 1",
+            rusqlite::params![id, generation],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn failed_terminal_registration_rolls_back_session_and_lease() {
+    let h = TestHarness::new();
+    let db = rusqlite::Connection::open(&h.rt.config.paths.runtime_db_path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_terminal_registration BEFORE INSERT ON terminal_sessions
+         BEGIN SELECT RAISE(ABORT, 'test terminal registration failure'); END;",
+    )
+    .unwrap();
+    let result = h.rt.start_llm(
+        StartLlmRequest {
+            operation_id: None,
+            provider: Some(ProviderKind::Mock),
+            profile: None,
+            work_scope: None,
+            label: None,
+            workdir: None,
+            detach: true,
+            auto_launched: false,
+            allow_shared_workdir: false,
+            initial_work: None,
+            initial_prompt: None,
+            context_ref: None,
+            context_refs: Vec::new(),
+        },
+        None,
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("test terminal registration failure")
+    );
+    let active_leases: u32 = db
+        .query_row("SELECT count(*) FROM leases WHERE active = 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(active_leases, 0);
+    let id = IndividualId::parse("gym-001").unwrap();
+    assert_eq!(
+        h.rt.store
+            .get_current_generation(&id)
+            .unwrap()
+            .unwrap()
+            .runtime_state,
+        RuntimeState::Faulted
+    );
+    let terminal = h.rt.terminal.ensure_session(&id).unwrap();
+    assert!(!h.rt.terminal.observe(&terminal).unwrap().session_exists);
+}
+
+#[test]
+fn launched_shell_makes_waiting_owner_effectively_running() {
+    let h = TestHarness::new();
+    let profile_id = ProfileId::parse("shell-launcher").unwrap();
+    let mut config: ProfileConfig = toml::from_str(gyumu::profile::DEFAULT_PROFILE_TOML).unwrap();
+    config.policy.allow_shell_launch = true;
+    h.rt.profiles
+        .create_profile(&profile_id, &config, "# Shell launcher", "# Memory")
+        .unwrap();
+
+    let owner = h.start_mock(None, Some(profile_id.as_str()), None, false);
+    h.rt.store
+        .update_generation_state(&owner.individual_id, 1, RuntimeState::Waiting, None)
+        .unwrap();
+    let workdir =
+        h.rt.config
+            .paths
+            .project_root
+            .join("#{pane_id} #(echo literal)");
+    let shell =
+        h.rt.start_shell(
+            StartShellRequest {
+                operation_id: None,
+                work_scope: None,
+                label: None,
+                workdir: Some(workdir.to_string_lossy().into_owned()),
+                shell: None,
+                command: Some("pwd; sleep 20".into()),
+            },
+            Some(owner.individual_id.as_str()),
+        )
+        .unwrap();
+    assert_eq!(shell.work_scope, owner.work_scope);
+    let inspect = h.rt.inspect(&owner.individual_id).unwrap();
+    assert_eq!(inspect.generation.runtime_state, RuntimeState::Waiting);
+    assert!(inspect.inline_shell_running);
+    assert_eq!(inspect.effective_state, RuntimeState::Running);
+    let row =
+        h.rt.list_sessions()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == owner.individual_id)
+            .unwrap();
+    assert!(row.inline_shell_running);
+    assert_eq!(row.effective_state, RuntimeState::Running);
+    let pane = h.rt.peek(&shell.individual_id, true, 20).unwrap();
+    assert!(pane.contains("#{pane_id} #(echo literal)"), "{pane}");
+    h.rt.close_terminal(&shell.individual_id).unwrap();
+    assert_eq!(
+        h.rt.inspect(&owner.individual_id).unwrap().effective_state,
+        RuntimeState::Waiting
+    );
+}
 
 struct TestHarness {
     _tmp: TempDir,
@@ -271,25 +389,37 @@ fn t04_t16_t17_t18_rebirth_preserves_id_and_shell_clears_old_context_and_blocks_
         .release_transition_lock(&started.individual_id, &lock_op)
         .unwrap();
 
+    let lease = active_lease(
+        &h.rt.config.paths.runtime_db_path,
+        started.individual_id.as_str(),
+        1,
+    );
     // Perform synchronous rebirth (same logic as detached _transition).
+    let req = RebirthRequest {
+        operation_id: Some(OperationId::parse("rebirth-001").unwrap()),
+        reason: "Research complete; clear context for implementation".to_string(),
+        provider: None,
+        checkpoint: Some(Checkpoint {
+            summary: "Root cause identified in module A".to_string(),
+            next_step: Some("Patch module A".to_string()),
+            artifact_refs: vec!["artifact:research-note".to_string()],
+        }),
+        context_refs: vec![],
+        clear_only: true,
+    };
     let res =
-        h.rt.request_rebirth(
-            &started.individual_id,
-            RebirthRequest {
-                operation_id: Some(OperationId::parse("rebirth-001").unwrap()),
-                reason: "Research complete; clear context for implementation".to_string(),
-                provider: None,
-                checkpoint: Some(Checkpoint {
-                    summary: "Root cause identified in module A".to_string(),
-                    next_step: Some("Patch module A".to_string()),
-                    artifact_refs: vec!["artifact:research-note".to_string()],
-                }),
-                context_refs: vec![],
-                clear_only: true,
-            },
-            false,
-        )
-        .unwrap();
+        h.rt.request_rebirth(&started.individual_id, req.clone(), false)
+            .unwrap();
+    let replay =
+        h.rt.request_rebirth(&started.individual_id, req, false)
+            .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.status, "committed");
+    assert_eq!((replay.previous_generation, replay.new_generation), (1, 2));
+    assert!(
+        h.rt.execute_rebirth_transition(&res.operation_id, Duration::ZERO)
+            .is_err()
+    );
 
     // T16: Individual ID preserved, generation incremented.
     assert_eq!(res.individual_id, started.individual_id);
@@ -298,8 +428,7 @@ fn t04_t16_t17_t18_rebirth_preserves_id_and_shell_clears_old_context_and_blocks_
 
     // Old lease must be revoked.
     assert!(
-        h.rt.verify_lease_token(&started.lease_token, None, None, false)
-            .is_err(),
+        h.rt.verify_lease_token(&lease, None, None, false).is_err(),
         "old generation lease must be revoked"
     );
 
@@ -364,25 +493,34 @@ fn t03_t15_t19_split_is_independent_respects_limits_and_supports_scope_convergen
     let first = h.start_mock(None, Some("tight"), None, false);
     thread::sleep(Duration::from_millis(250));
 
-    // T03: Split into independent read-only review session in the same work_scope.
+    let review = SplitRequest {
+        operation_id: Some(OperationId::parse("split-review-read-only").unwrap()),
+        reason: "Independent code review".to_string(),
+        profile: Some(prof_id.clone()),
+        provider: Some(ProviderKind::Mock),
+        work_scope: None,
+        label: Some("reviewer".to_string()),
+        workdir: None,
+        read_only: true,
+        allow_shared_workdir: false,
+        work: SplitWorkSpec {
+            objective: "Review implementation diff".to_string(),
+            criteria: vec!["Report findings".to_string()],
+            constraints: vec!["Do not modify source files".to_string()],
+        },
+        context_refs: vec!["artifact:diff-1".to_string()],
+    };
+    assert!(matches!(
+        h.rt.split(Some(&first.individual_id), review.clone()),
+        Err(gyumu::core::error::GyumuError::Conflict(_))
+    ));
     let second =
         h.rt.split(
             Some(&first.individual_id),
             SplitRequest {
                 operation_id: Some(OperationId::parse("split-review-1").unwrap()),
-                reason: "Independent code review".to_string(),
-                profile: Some(prof_id.clone()),
-                provider: Some(ProviderKind::Mock),
-                work_scope: None, // inherits work_scope loosely for convergence
-                label: Some("reviewer".to_string()),
-                workdir: None,
-                read_only: true,
-                work: SplitWorkSpec {
-                    objective: "Review implementation diff".to_string(),
-                    criteria: vec!["Report findings".to_string()],
-                    constraints: vec!["Do not modify source files".to_string()],
-                },
-                context_refs: vec!["artifact:diff-1".to_string()],
+                allow_shared_workdir: true,
+                ..review
             },
         )
         .unwrap();
@@ -399,8 +537,16 @@ fn t03_t15_t19_split_is_independent_respects_limits_and_supports_scope_convergen
             provider: Some(ProviderKind::Mock),
             work_scope: None,
             label: None,
-            workdir: None,
+            workdir: Some(
+                h.rt.config
+                    .paths
+                    .project_root
+                    .join("separate-workdir")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             read_only: true,
+            allow_shared_workdir: false,
             work: SplitWorkSpec {
                 objective: "Extra".to_string(),
                 criteria: vec!["Done".to_string()],
@@ -409,10 +555,10 @@ fn t03_t15_t19_split_is_independent_respects_limits_and_supports_scope_convergen
             context_refs: vec![],
         },
     );
-    assert!(
-        third_err.is_err(),
-        "split exceeding max_active_individuals must fail (T19)"
-    );
+    assert!(matches!(
+        third_err,
+        Err(gyumu::core::error::GyumuError::LimitExceeded(_))
+    ));
 
     // Bot-to-bot messaging + terminal delivery.
     h.rt.send_message(
@@ -459,6 +605,38 @@ fn standalone_shell_session_runs_without_tool_timeout_and_supports_monitoring() 
     let h = TestHarness::new();
     let scope = WorkScopeId::parse("ticket-build-1").unwrap();
 
+    // Default profile disallows LLM-initiated shell launches.
+    let denied_actor = h.start_mock(Some("sh-denied-actor"), None, Some(&scope), true);
+    let denied = h.rt.start_shell(
+        StartShellRequest {
+            operation_id: Some(OperationId::parse("sh-op-denied").unwrap()),
+            work_scope: Some(scope.clone()),
+            label: Some("denied-build".to_string()),
+            workdir: None,
+            shell: None,
+            command: Some("echo SHOULD_NOT_RUN".to_string()),
+        },
+        Some(denied_actor.individual_id.as_str()),
+    );
+    assert!(matches!(denied, Err(gyumu::core::GyumuError::Unauthorized(_))));
+
+    // Profile with allow_shell_launch = true can launch and monitor an independent Shell session.
+    let builder_profile = ProfileId::parse("shell-builder").unwrap();
+    let mut builder_cfg: ProfileConfig =
+        toml::from_str(gyumu::profile::DEFAULT_PROFILE_TOML).unwrap();
+    builder_cfg.name = "shell-builder".to_string();
+    builder_cfg.provider = "mock".to_string();
+    builder_cfg.policy.allow_shell_launch = true;
+    h.rt.profiles
+        .create_profile(&builder_profile, &builder_cfg, "# Builder\n", "# Memory\n")
+        .unwrap();
+    let allowed_actor = h.start_mock(
+        Some("sh-allowed-actor"),
+        Some("shell-builder"),
+        Some(&scope),
+        true,
+    );
+
     // Start a long-running command in an independent Shell session.
     let sh =
         h.rt.start_shell(
@@ -470,7 +648,7 @@ fn standalone_shell_session_runs_without_tool_timeout_and_supports_monitoring() 
                 shell: None,
                 command: Some("echo STEP_1; sleep 1; echo STEP_2_DONE".to_string()),
             },
-            Some("gym-001"),
+            Some(allowed_actor.individual_id.as_str()),
         )
         .unwrap();
     assert_eq!(sh.individual_id.as_str(), "sh-001");
@@ -809,6 +987,14 @@ fn t25_unconfirmed_stop_holds_rebirth_without_launching_successor() {
         &serde_json::to_string(&payload).unwrap(),
         Some(started.individual_id.as_str()),
     );
+    h.rt.store
+        .update_operation_status(
+            &op_id,
+            gyumu::core::model::OperationStatus::IntentPersisted,
+            None,
+            None,
+        )
+        .unwrap();
     let err =
         h.rt.execute_rebirth_transition(&op_id, Duration::from_millis(300));
     assert!(
@@ -856,7 +1042,12 @@ fn cli_e2e_async_clear_handoff_and_cross_session_workflow() {
     };
 
     // Init & doctor
-    assert!(run(&["init"], &[]).status.success());
+    let init = run(&["init", "--context-backend", "local"], &[]);
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
     let doc = run(&["doctor", "--json"], &[]);
     assert!(doc.status.success());
 
@@ -869,7 +1060,46 @@ fn cli_e2e_async_clear_handoff_and_cross_session_workflow() {
     );
     let started: serde_json::Value = serde_json::from_slice(&st.stdout).unwrap();
     let ind_id = started["individual_id"].as_str().unwrap().to_string();
-    let lease = started["lease_token"].as_str().unwrap().to_string();
+    assert!(started.get("lease_token").is_none());
+    let paths = gyumu::core::config::DataPaths::resolve(&proj, Some(&data)).unwrap();
+    let lease = active_lease(&paths.runtime_db_path, &ind_id, 1);
+    let process = rusqlite::Connection::open(&paths.runtime_db_path)
+        .unwrap()
+        .query_row(
+            "SELECT ai_pid FROM leases WHERE lease_token = ?1",
+            [&lease],
+            |row| row.get::<_, u32>(0),
+        )
+        .unwrap();
+    let args = fs::read(format!("/proc/{process}/cmdline")).unwrap();
+    assert!(!String::from_utf8_lossy(&args).contains(&lease));
+    let env = fs::read(format!("/proc/{process}/environ")).unwrap();
+    assert!(
+        env.split(|byte| *byte == 0)
+            .any(|var| var == format!("GYUMU_LEASE_TOKEN={lease}").as_bytes())
+    );
+    let invalid_generation = run(
+        &["self", "--json"],
+        &[
+            ("GYUMU_LEASE_TOKEN", &lease),
+            ("GYUMU_INDIVIDUAL_ID", &ind_id),
+            ("GYUMU_GENERATION", "invalid"),
+        ],
+    );
+    assert!(!invalid_generation.status.success());
+    let denied_shell = run(
+        &["shell", "start", "--json"],
+        &[
+            ("GYUMU_LEASE_TOKEN", &lease),
+            ("GYUMU_INDIVIDUAL_ID", &ind_id),
+            ("GYUMU_GENERATION", "1"),
+        ],
+    );
+    assert!(!denied_shell.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied_shell.stderr)
+            .contains("does not allow launching shell sessions")
+    );
     let scope = started["work_scope"].as_str().unwrap().to_string();
 
     // Verify self --json with lease token succeeds, and without lease token fails (Proposal 6).
@@ -958,7 +1188,12 @@ fn osc7501_bypass_relays_raw_sequences_from_tmux_pane_without_leaking_normal_out
             .expect("run gyumu")
     };
 
-    assert!(run(&["init"]).status.success());
+    let init = run(&["init", "--context-backend", "local"]);
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
 
     // Start a standalone shell session (initially interactive) so pipe-pane attaches cleanly,
     // then emit normal text + raw OSC 7501 (both ST and BEL terminators).

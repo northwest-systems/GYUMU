@@ -131,20 +131,15 @@ impl DataPaths {
         let project_cfg_path = project_root.join(".gyumu").join("project.toml");
         let explicit_project_id = if project_cfg_path.is_file() {
             let content = fs::read_to_string(&project_cfg_path)?;
-            toml::from_str::<ProjectConfig>(&content)
-                .ok()
-                .and_then(|c| c.project.id)
+            toml::from_str::<ProjectConfig>(&content)?.project.id
         } else {
             None
         };
 
         let project_id = explicit_project_id.unwrap_or_else(|| compute_project_id(&project_root));
-        let mut short_end = project_id.len().min(16);
-        while !project_id.is_char_boundary(short_end) {
-            short_end -= 1;
-        }
-        let short_id = &project_id[..short_end];
-        let tmux_socket = format!("gyumu-{short_id}");
+        crate::core::ids::validate_path_element(&project_id, "project.id")?;
+        let socket_hash = crate::store::sha256_hex(&project_id);
+        let tmux_socket = format!("gyumu-{}", &socket_hash[..32]);
 
         let project_data_dir = user_data_root.join("projects").join(&project_id);
         Ok(Self {
@@ -317,5 +312,40 @@ impl EffectiveConfig {
         }
 
         Self::load(project_root, explicit_data_root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_project_id_before_resolving_paths_and_hashes_socket_names() {
+        let project = tempfile::tempdir().unwrap();
+        let config_dir = project.path().join(".gyumu");
+        fs::create_dir(&config_dir).unwrap();
+        let config = config_dir.join("project.toml");
+        let set_id = |id: &str| {
+            fs::write(&config, format!("[project]\nname = 'test'\nid = {id:?}\n")).unwrap();
+        };
+        for invalid in [
+            "../outside",
+            "nested/name",
+            "nested\\name",
+            "NUL",
+            "..",
+            &"x".repeat(65),
+        ] {
+            set_id(invalid);
+            assert!(DataPaths::resolve(project.path(), Some(project.path())).is_err());
+        }
+        set_id("same-prefix-part-project-one");
+        let first = DataPaths::resolve(project.path(), Some(project.path())).unwrap();
+        set_id("same-prefix-part-project-two");
+        let second = DataPaths::resolve(project.path(), Some(project.path())).unwrap();
+        assert_ne!(first.tmux_socket, second.tmux_socket);
+        let hash = first.tmux_socket.strip_prefix("gyumu-").unwrap();
+        assert_eq!(hash.len(), 32);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 }

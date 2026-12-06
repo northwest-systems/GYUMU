@@ -83,6 +83,8 @@ impl ProviderAdapter for AgyAdapter {
         Ok(ProviderObservation {
             provider_session_id: discovered,
             context_usage_ratio: None,
+            subagent_running: false,
+            inline_shell_running: false,
         })
     }
 

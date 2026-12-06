@@ -35,7 +35,6 @@ pub struct StartLlmResult {
     pub tmux_session: String,
     pub ai_pane_id: String,
     pub shell_pane_id: String,
-    pub lease_token: String,
     pub context_file: String,
     pub replayed: bool,
 }
@@ -86,6 +85,8 @@ pub struct SplitRequest {
     pub workdir: Option<String>,
     #[serde(default)]
     pub read_only: bool,
+    #[serde(default)]
+    pub allow_shared_workdir: bool,
     pub work: SplitWorkSpec,
     #[serde(default)]
     pub context_refs: Vec<String>,

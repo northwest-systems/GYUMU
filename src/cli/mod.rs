@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::context_manager::{Checkpoint, SetWorkRequest};
 use crate::core::error::{GyumuError, Result};
 use crate::core::ids::{IndividualId, OperationId, ProfileId, WorkScopeId};
-use crate::core::model::ProviderKind;
+use crate::core::model::{ProviderKind, RuntimeState};
 use crate::lifecycle::{
     BlockRequest, FinishRequest, RebirthRequest, SplitRequest, StartLlmRequest, StartShellRequest,
 };
@@ -668,7 +668,7 @@ pub fn run() -> Result<()> {
                 operation_id,
                 json: as_json,
             } => {
-                let caller = rt.resolve_caller_from_env(false).ok();
+                let caller = resolve_optional_caller(&rt, None)?;
                 let inherited_scope = match scope {
                     Some(s) => Some(WorkScopeId::parse(s)?),
                     None => std::env::var("GYUMU_WORK_SCOPE")
@@ -683,7 +683,7 @@ pub fn run() -> Result<()> {
                     shell,
                     command: cmd,
                 };
-                let res = rt.start_shell(req, caller.as_ref().map(|c| c.individual_id.as_str()))?;
+                let res = rt.start_shell(req, caller.as_ref().map(IndividualId::as_str))?;
                 if as_json {
                     println!("{}", serde_json::to_string_pretty(&res)?);
                 } else {
@@ -723,8 +723,10 @@ pub fn run() -> Result<()> {
             }
             ShellAction::Stop { id } => {
                 let ind_id = IndividualId::parse(id)?;
-                rt.stop_ai(&ind_id)?;
-                println!("Stopped shell session {ind_id}");
+                match rt.stop_ai(&ind_id)? {
+                    RuntimeState::Exited => println!("Stopped shell session {ind_id}"),
+                    state => println!("Stop unconfirmed for shell session {ind_id} ({state})"),
+                }
             }
             ShellAction::Close { id } => {
                 let ind_id = IndividualId::parse(id)?;
@@ -755,7 +757,7 @@ pub fn run() -> Result<()> {
                         r.kind.as_str(),
                         r.generation,
                         r.provider.as_str(),
-                        r.runtime_state.as_str(),
+                        r.effective_state.as_str(),
                         work_col,
                         r.work_scope.as_str(),
                         if r.attached { "yes" } else { "no" }
@@ -764,13 +766,13 @@ pub fn run() -> Result<()> {
                 let active_llm = rows
                     .iter()
                     .filter(|r| {
-                        r.kind == crate::core::SessionKind::Llm && r.runtime_state.is_active()
+                        r.kind == crate::core::SessionKind::Llm && r.effective_state.is_active()
                     })
                     .count();
                 let active_sh = rows
                     .iter()
                     .filter(|r| {
-                        r.kind == crate::core::SessionKind::Shell && r.runtime_state.is_active()
+                        r.kind == crate::core::SessionKind::Shell && r.effective_state.is_active()
                     })
                     .count();
                 println!(
@@ -824,11 +826,13 @@ pub fn run() -> Result<()> {
         }
         Commands::Msg { action } => match action {
             MsgAction::Send(args) => {
-                let from = args
-                    .from
-                    .or_else(|| std::env::var("GYUMU_INDIVIDUAL_ID").ok())
-                    .or_else(|| std::env::var("GYUMU_SESSION_ID").ok())
-                    .unwrap_or_else(|| "operator".to_string());
+                let from = match args.from.as_deref() {
+                    Some(from) if from != "self" => from.to_owned(),
+                    _ => resolve_optional_caller(&rt, args.from)?
+                        .map(|id| id.to_string())
+                        .or_else(|| std::env::var("GYUMU_SESSION_ID").ok())
+                        .unwrap_or_else(|| "operator".to_string()),
+                };
                 let to = args.to.map(IndividualId::parse).transpose()?;
                 let scope = match args.scope {
                     Some(s) => Some(WorkScopeId::parse(s)?),
@@ -865,7 +869,10 @@ pub fn run() -> Result<()> {
                 json: as_json,
             } => {
                 let scope_id = scope.map(WorkScopeId::parse).transpose()?;
-                let target = for_session.or_else(|| std::env::var("GYUMU_INDIVIDUAL_ID").ok());
+                let target = match for_session.as_deref() {
+                    Some(id) if id != "self" => for_session,
+                    _ => resolve_optional_caller(&rt, for_session)?.map(|id| id.to_string()),
+                };
                 let msgs = rt.list_messages(
                     scope_id.as_ref(),
                     target.as_deref(),
@@ -892,8 +899,12 @@ pub fn run() -> Result<()> {
         },
         Commands::Stop { id } => {
             let ind_id = IndividualId::parse(id)?;
-            rt.stop_ai(&ind_id)?;
-            println!("Stopped {ind_id} (user shell preserved if present).");
+            match rt.stop_ai(&ind_id)? {
+                RuntimeState::Exited => {
+                    println!("Stopped {ind_id} (user shell preserved if present).")
+                }
+                state => println!("Stop unconfirmed for {ind_id} ({state})"),
+            }
         }
         Commands::Recover { id, json: as_json } => {
             let ind_id = IndividualId::parse(id)?;
@@ -957,7 +968,7 @@ pub fn run() -> Result<()> {
                     rep.generation.number,
                     rep.individual.profile_id,
                     rep.individual.work_scope,
-                    rep.generation.runtime_state
+                    rep.effective_state
                 );
             }
         }
@@ -1394,31 +1405,28 @@ fn resolve_target_individual(
     rt: &GyumuRuntime,
     explicit_id: Option<String>,
 ) -> Result<IndividualId> {
-    if let Some(id) = explicit_id {
-        return IndividualId::parse(id);
+    match explicit_id.as_deref() {
+        Some(id) if id != "self" => IndividualId::parse(id),
+        _ => Ok(rt.resolve_caller_from_env(false)?.individual_id),
     }
-    let caller = rt.resolve_caller_from_env(false)?;
-    Ok(caller.individual_id)
 }
 
 fn resolve_optional_caller(
     rt: &GyumuRuntime,
     explicit_id: Option<String>,
 ) -> Result<Option<IndividualId>> {
-    if let Some(id) = explicit_id {
-        return Ok(Some(IndividualId::parse(id)?));
+    if explicit_id.is_some()
+        || [
+            "GYUMU_LEASE_TOKEN",
+            "GYUMU_INDIVIDUAL_ID",
+            "GYUMU_GENERATION",
+        ]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some())
+    {
+        return Ok(Some(resolve_target_individual(rt, explicit_id)?));
     }
-    match rt.resolve_caller_from_env(false) {
-        Ok(c) => Ok(Some(c.individual_id)),
-        Err(e) => {
-            // If GYUMU_LEASE_TOKEN was set but invalid/revoked, propagate Unauthorized.
-            if std::env::var("GYUMU_LEASE_TOKEN").is_ok() {
-                Err(e)
-            } else {
-                Ok(None)
-            }
-        }
-    }
+    Ok(None)
 }
 
 fn resolve_inline_context(raw: Option<String>) -> Result<Option<String>> {
@@ -1427,18 +1435,33 @@ fn resolve_inline_context(raw: Option<String>) -> Result<Option<String>> {
 
 fn resolve_inline_context_from_reader<R: Read>(
     raw: Option<String>,
-    mut reader: R,
+    reader: R,
 ) -> Result<Option<String>> {
     let Some(value) = raw else {
         return Ok(None);
     };
     let text = if value == "-" {
-        let mut buf = String::new();
-        reader.read_to_string(&mut buf)?;
-        buf
+        const MAX_CONTEXT_BYTES: usize = 256 * 1024;
+        let mut bytes = Vec::new();
+        reader
+            .take((MAX_CONTEXT_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_CONTEXT_BYTES {
+            return Err(GyumuError::InvalidArgument(
+                "--context stdin exceeds 256 KiB".into(),
+            ));
+        }
+        String::from_utf8(bytes).map_err(|_| {
+            GyumuError::InvalidArgument("--context stdin must be valid UTF-8".into())
+        })?
     } else {
         value
     };
+    if text.contains('\0') {
+        return Err(GyumuError::InvalidArgument(
+            "--context must not contain NUL bytes".into(),
+        ));
+    }
     if text.trim().is_empty() {
         return Err(GyumuError::InvalidArgument(
             "--context must not be empty".to_string(),
@@ -1496,11 +1519,27 @@ mod tests {
                 .unwrap(),
             Some("line1\nline2\n".into())
         );
-        assert!(
-            resolve_inline_context_from_reader(Some("   ".into()), Cursor::new("")).is_err()
-        );
+        assert!(resolve_inline_context_from_reader(Some("   ".into()), Cursor::new("")).is_err());
         assert!(
             resolve_inline_context_from_reader(Some("-".into()), Cursor::new(" \n\t ")).is_err()
         );
+    }
+
+    #[test]
+    fn stdin_context_checks_byte_limit_and_nul() {
+        let read = |bytes: &[u8]| resolve_inline_context_from_reader(Some("-".into()), bytes);
+        let mut content = vec![b'a'; 256 * 1024];
+        assert_eq!(read(&content).unwrap().unwrap().len(), content.len());
+        content.push(b'a');
+        assert!(read(&content).unwrap_err().to_string().contains("256 KiB"));
+        let multibyte = "あ".repeat(90_000);
+        assert!(read(multibyte.as_bytes()).is_err());
+        assert!(
+            read(b"hello\0world")
+                .unwrap_err()
+                .to_string()
+                .contains("NUL")
+        );
+        assert!(read(&[0xff]).is_err());
     }
 }

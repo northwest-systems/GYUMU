@@ -435,8 +435,16 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
                 provider: None,
                 work_scope: None,
                 label: None,
-                workdir: None,
+                workdir: Some(
+                    rt.config
+                        .paths
+                        .project_root
+                        .join("review-workdir")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
                 read_only: true,
+                allow_shared_workdir: false,
                 work: SplitWorkSpec {
                     objective: "Independent TTJ OneShot Review".to_owned(),
                     criteria: vec!["Review completed".to_owned()],

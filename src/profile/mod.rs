@@ -97,6 +97,14 @@ pub struct PolicyConfig {
     #[serde(default = "default_true")]
     pub allow_split: bool,
     #[serde(default = "default_true")]
+    pub allow_auto_split: bool,
+    #[serde(default)]
+    pub allow_inline_shell: bool,
+    #[serde(default)]
+    pub allow_subagents: bool,
+    #[serde(default)]
+    pub allow_shell_launch: bool,
+    #[serde(default = "default_true")]
     pub allow_rebirth: bool,
     #[serde(default = "default_true")]
     pub allow_memory_candidates: bool,
@@ -110,6 +118,10 @@ impl Default for PolicyConfig {
     fn default() -> Self {
         Self {
             allow_split: true,
+            allow_auto_split: true,
+            allow_inline_shell: false,
+            allow_subagents: false,
+            allow_shell_launch: false,
             allow_rebirth: true,
             allow_memory_candidates: true,
             allow_automatic_memory_promotion: false,
@@ -423,7 +435,7 @@ pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn checked_child(root: &Path, name: impl AsRef<Path>) -> Result<PathBuf> {
+pub(crate) fn checked_child(root: &Path, name: impl AsRef<Path>) -> Result<PathBuf> {
     let path = root.join(name);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if is_link(&metadata) || (!metadata.is_file() && !metadata.is_dir()) => {

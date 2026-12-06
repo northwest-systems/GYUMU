@@ -124,12 +124,22 @@ pub struct MemoryStore {
 
 impl MemoryStore {
     pub fn open(db_path: &Path, profiles_dir: &Path) -> Result<Self> {
-        if let Some(parent) = db_path.parent() {
+        if let Some(parent) = db_path.parent().filter(|path| !path.as_os_str().is_empty()) {
+            Self::check_path(parent)?;
             fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(db_path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::check_path(db_path)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = db_path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            Self::check_path(Path::new(&sidecar))?;
+        }
+        let conn = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
         let store = Self {
             conn,
             profiles_dir: profiles_dir.to_path_buf(),
@@ -251,6 +261,10 @@ impl MemoryStore {
 
     /// Propose a new memory candidate (ALWAYS stored as `candidate`, never auto-approved: T27).
     pub fn propose(&self, req: ProposeMemoryRequest) -> Result<ProposeMemoryResult> {
+        Self::profile_name(&req.scope)?;
+        if let Some(id) = &req.id {
+            crate::core::ids::validate_path_element(id, "memory id")?;
+        }
         if req.content.trim().is_empty() {
             return Err(GyumuError::InvalidArgument(
                 "memory content must not be empty".to_string(),
@@ -325,8 +339,8 @@ impl MemoryStore {
             created_at: now,
             updated_at: now,
         };
-        self.upsert_db(&rec)?;
         self.sync_record_file(&rec)?;
+        self.upsert_db(&rec)?;
         Ok(ProposeMemoryResult {
             record: rec,
             conflict_warnings,
@@ -334,6 +348,7 @@ impl MemoryStore {
     }
 
     pub fn get(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        crate::core::ids::validate_path_element(id, "memory id")?;
         self.conn
             .query_row(
                 "SELECT id, scope, kind, content, basis_json, verification_json, tags_json, status,
@@ -358,6 +373,7 @@ impl MemoryStore {
         );
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(sc) = scope {
+            Self::profile_name(sc)?;
             sql.push_str(" AND scope = ?");
             args.push(rusqlite::types::Value::Text(sc.to_string()));
         }
@@ -408,6 +424,7 @@ impl MemoryStore {
             )));
         }
 
+        self.profile_index_path(&rec.scope)?;
         let supersede_target = supersedes_override
             .map(ToString::to_string)
             .or_else(|| rec.supersedes.clone());
@@ -430,8 +447,8 @@ impl MemoryStore {
             }
             old.status = MemoryStatus::Superseded;
             old.updated_at = now;
-            self.upsert_db(&old)?;
             self.sync_record_file(&old)?;
+            self.upsert_db(&old)?;
             rec.supersedes = Some(old_id.clone());
         }
 
@@ -439,8 +456,8 @@ impl MemoryStore {
         rec.approved_by = Some(approver.to_string());
         rec.verified_at = Some(now);
         rec.updated_at = now;
-        self.upsert_db(&rec)?;
         self.sync_record_file(&rec)?;
+        self.upsert_db(&rec)?;
         self.regenerate_profile_memory_md(&rec.scope)?;
         Ok(rec)
     }
@@ -458,8 +475,8 @@ impl MemoryStore {
         rec.status = MemoryStatus::Rejected;
         rec.revoked_reason = reason.map(ToString::to_string);
         rec.updated_at = Utc::now();
-        self.upsert_db(&rec)?;
         self.sync_record_file(&rec)?;
+        self.upsert_db(&rec)?;
         Ok(rec)
     }
 
@@ -478,11 +495,12 @@ impl MemoryStore {
                 rec.status
             )));
         }
+        self.profile_index_path(&rec.scope)?;
         rec.status = MemoryStatus::Revoked;
         rec.revoked_reason = Some(reason.to_string());
         rec.updated_at = Utc::now();
-        self.upsert_db(&rec)?;
         self.sync_record_file(&rec)?;
+        self.upsert_db(&rec)?;
         self.regenerate_profile_memory_md(&rec.scope)?;
         Ok(rec)
     }
@@ -650,37 +668,70 @@ impl MemoryStore {
         Ok(())
     }
 
+    fn profile_name(scope: &str) -> Result<Option<&str>> {
+        let profile = scope.strip_prefix("profile:");
+        crate::core::ids::validate_path_element(profile.unwrap_or(scope), "memory scope")?;
+        Ok(profile)
+    }
+
+    fn check_path(path: &Path) -> Result<()> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if crate::profile::is_link(&metadata) => Err(GyumuError::Unauthorized(
+                format!("linked memory path: {}", path.display()),
+            )),
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn profile_dir(&self, scope: &str) -> Result<Option<PathBuf>> {
+        let Some(name) = Self::profile_name(scope)? else {
+            return Ok(None);
+        };
+        Self::check_path(&self.profiles_dir)?;
+        let path = crate::profile::checked_child(&self.profiles_dir, name)?;
+        Ok(path.is_dir().then_some(path))
+    }
+
     fn sync_record_file(&self, rec: &MemoryRecord) -> Result<()> {
-        let Some(profile_name) = rec.scope.strip_prefix("profile:") else {
+        use crate::profile::checked_child;
+        crate::core::ids::validate_path_element(&rec.id, "memory id")?;
+        let Some(profile_dir) = self.profile_dir(&rec.scope)? else {
             return Ok(());
         };
-        let profile_dir = self.profiles_dir.join(profile_name);
-        if !profile_dir.is_dir() {
-            return Ok(());
-        }
-        let cand_dir = profile_dir.join("memory").join("candidates");
-        let rec_dir = profile_dir.join("memory").join("records");
+        let memory_dir = checked_child(&profile_dir, "memory")?;
+        let cand_dir = checked_child(&memory_dir, "candidates")?;
+        let rec_dir = checked_child(&memory_dir, "records")?;
+        let fname = format!("{}.json", rec.id);
+        let candidate = checked_child(&cand_dir, &fname)?;
+        let record = checked_child(&rec_dir, &fname)?;
         fs::create_dir_all(&cand_dir)?;
         fs::create_dir_all(&rec_dir)?;
-        let fname = format!("{}.json", rec.id);
         let json_body = serde_json::to_string_pretty(rec)?;
         if rec.status == MemoryStatus::Candidate {
-            fs::write(cand_dir.join(&fname), json_body)?;
+            fs::write(candidate, json_body)?;
         } else {
-            let _ = fs::remove_file(cand_dir.join(&fname));
-            fs::write(rec_dir.join(&fname), json_body)?;
+            fs::write(record, json_body)?;
+            match fs::remove_file(candidate) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         Ok(())
     }
 
+    fn profile_index_path(&self, scope: &str) -> Result<Option<PathBuf>> {
+        self.profile_dir(scope)?
+            .map(|dir| crate::profile::checked_child(&dir, "MEMORY.md"))
+            .transpose()
+    }
+
     fn regenerate_profile_memory_md(&self, scope: &str) -> Result<()> {
-        let Some(profile_name) = scope.strip_prefix("profile:") else {
+        let Some(index) = self.profile_index_path(scope)? else {
             return Ok(());
         };
-        let profile_dir = self.profiles_dir.join(profile_name);
-        if !profile_dir.is_dir() {
-            return Ok(());
-        }
         let approved = self.list(Some(scope), Some(MemoryStatus::Approved))?;
         let mut md = String::from(
             "# MEMORY\n\nこのファイルは検証・承認済み長期記憶の索引である（未検証・失効済み記憶は除外）。\n\n",
@@ -700,7 +751,7 @@ impl MemoryStore {
                 ));
             }
         }
-        fs::write(profile_dir.join("MEMORY.md"), md)?;
+        fs::write(index, md)?;
         Ok(())
     }
 }
@@ -799,4 +850,69 @@ fn row_to_memory(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
 
 fn to_sql_err<E: std::error::Error + Send + Sync + 'static>(e: E) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proposal(scope: &str, id: &str) -> ProposeMemoryRequest {
+        ProposeMemoryRequest {
+            id: Some(id.into()),
+            scope: scope.into(),
+            kind: "observation".into(),
+            content: "Observed behavior".into(),
+            basis: vec![],
+            verification: None,
+            tags: vec![],
+            supersedes: None,
+            target_version: None,
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_scope_and_memory_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = MemoryStore::open(&temp.path().join("memory.db"), temp.path()).unwrap();
+        for invalid in [
+            "../outside",
+            "a/b",
+            "a\\b",
+            "..",
+            "a\0b",
+            "NUL",
+            &"x".repeat(65),
+        ] {
+            assert!(store.propose(proposal("profile:default", invalid)).is_err());
+            assert!(
+                store
+                    .propose(proposal(&format!("profile:{invalid}"), "safe-id"))
+                    .is_err()
+            );
+            assert!(store.get(invalid).is_err());
+        }
+        assert!(store.list(None, None).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_linked_memory_paths_before_writing() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let profile = root.join("default");
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, &profile).unwrap();
+        let db = root.join("memory.db");
+        let store = MemoryStore::open(&db, root).unwrap();
+        let req = || proposal("profile:default", "safe-id");
+        assert!(store.propose(req()).is_err());
+        fs::remove_file(&profile).unwrap();
+        fs::create_dir(&profile).unwrap();
+        symlink(&outside, profile.join("memory")).unwrap();
+        assert!(store.propose(req()).is_err());
+        assert!(store.get("safe-id").unwrap().is_none());
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+    }
 }

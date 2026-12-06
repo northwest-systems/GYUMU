@@ -21,6 +21,23 @@ fn validate_slug(value: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_path_element(value: &str, label: &str) -> Result<()> {
+    validate_slug(value, label)?;
+    let upper = value.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            upper
+                .strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+        })
+    {
+        return Err(GyumuError::InvalidArgument(format!(
+            "{label} is a reserved path name"
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct IndividualId(String);

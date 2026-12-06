@@ -50,15 +50,44 @@ impl RuntimeStore {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let store = Self { conn };
-        store.migrate()?;
-        Ok(store)
+        let mut last_busy = None;
+        for attempt in 0..30 {
+            let setup = (|| -> rusqlite::Result<()> {
+                store.conn.pragma_update(None, "journal_mode", "WAL")?;
+                store.conn.pragma_update(None, "foreign_keys", "ON")?;
+                store.migrate_sql()
+            })();
+            match setup {
+                Ok(()) => return Ok(store),
+                Err(rusqlite::Error::SqliteFailure(err, _))
+                    if matches!(
+                        err.code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    ) && attempt < 29 =>
+                {
+                    last_busy = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(rusqlite::Error::SqliteFailure(
+            last_busy.unwrap_or_else(|| rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY)),
+            Some("database remained busy during initialization".to_string()),
+        )
+        .into())
     }
 
-    fn migrate(&self) -> Result<()> {
+    pub(crate) fn immediate_transaction(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    }
+
+    fn migrate_sql(&self) -> rusqlite::Result<()> {
         self.conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS individuals (
@@ -177,12 +206,22 @@ impl RuntimeStore {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS transition_workers (
+                individual_id TEXT PRIMARY KEY REFERENCES active_transitions(individual_id) ON DELETE CASCADE,
+                process_identity_json TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_individuals_scope ON individuals(work_scope);
             CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages(work_scope, created_at);
             CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(to_session, created_at);
             CREATE INDEX IF NOT EXISTS idx_launch_scope ON launch_log(work_scope);
             CREATE INDEX IF NOT EXISTS idx_launch_created ON launch_log(created_at);
             "#,
+        )?;
+        self.conn.execute(
+            "UPDATE operations SET result_json = json_remove(result_json, '$.lease_token')
+             WHERE kind = 'start_llm' AND json_type(result_json, '$.lease_token') IS NOT NULL",
+            [],
         )?;
         Ok(())
     }
@@ -452,15 +491,12 @@ impl RuntimeStore {
         payload_json: &str,
         actor_individual_id: Option<&str>,
     ) -> Result<OperationBegin> {
-        let payload_hash = sha256_hex(payload_json);
-        if let Some(existing) = self.get_operation(op_id)? {
-            if existing.kind != kind || existing.payload_hash != payload_hash {
-                return Err(GyumuError::Conflict(format!(
-                    "operation_id '{op_id}' already exists with different payload or kind"
-                )));
-            }
-            return Ok(OperationBegin::Replay(existing));
+        if contains_lease_token(payload_json) {
+            return Err(GyumuError::InvalidArgument(
+                "operation payload contains a lease token".into(),
+            ));
         }
+        let payload_hash = operation_payload_hash(kind, payload_json)?;
 
         let now = Utc::now();
         let rec = OperationRecord {
@@ -475,8 +511,8 @@ impl RuntimeStore {
             created_at: now,
             updated_at: now,
         };
-        self.conn.execute(
-            "INSERT INTO operations (operation_id, kind, payload_hash, payload_json, status, result_json, error_message, actor_individual_id, created_at, updated_at)
+        let inserted = self.conn.execute(
+            "INSERT OR IGNORE INTO operations (operation_id, kind, payload_hash, payload_json, status, result_json, error_message, actor_individual_id, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 rec.operation_id.as_str(),
@@ -491,7 +527,22 @@ impl RuntimeStore {
                 rec.updated_at.to_rfc3339(),
             ],
         )?;
-        Ok(OperationBegin::Proceed(rec))
+        if inserted != 0 {
+            return Ok(OperationBegin::Proceed(rec));
+        }
+        let existing = self
+            .get_operation(op_id)?
+            .ok_or_else(|| GyumuError::Conflict(format!("operation '{op_id}' disappeared")))?;
+        if existing.kind != kind
+            || (existing.payload_hash != rec.payload_hash
+                && operation_payload_hash(kind, &existing.payload_json)? != rec.payload_hash)
+            || existing.actor_individual_id != rec.actor_individual_id
+        {
+            return Err(GyumuError::Conflict(format!(
+                "operation_id '{op_id}' already exists with different input"
+            )));
+        }
+        Ok(OperationBegin::Replay(existing))
     }
 
     pub fn get_operation(&self, op_id: &OperationId) -> Result<Option<OperationRecord>> {
@@ -576,8 +627,11 @@ impl RuntimeStore {
         let lease = self
             .conn
             .query_row(
-                "SELECT lease_token, individual_id, generation, ai_pid, active, created_at, revoked_at
-                 FROM leases WHERE lease_token = ?1",
+                "SELECT l.lease_token, l.individual_id, l.generation, l.ai_pid, l.active, l.created_at, l.revoked_at
+                 FROM leases l JOIN individuals i ON i.id = l.individual_id
+                 JOIN generations g ON g.individual_id = i.id AND g.number = i.current_generation
+                 WHERE l.lease_token = ?1 AND l.generation = i.current_generation AND i.kind = 'llm'
+                   AND g.runtime_state IN ('running', 'waiting')",
                 params![lease_token],
                 row_to_lease,
             )
@@ -656,6 +710,84 @@ impl RuntimeStore {
             params![individual_id.as_str(), op_id.as_str()],
         )?;
         Ok(())
+    }
+
+    pub(crate) fn claim_rebirth(
+        &self,
+        individual_id: &IndividualId,
+        op_id: &OperationId,
+        from_generation: u32,
+        worker: &ProcessIdentity,
+    ) -> Result<()> {
+        let tx = self.immediate_transaction()?;
+        let changed = tx.execute(
+            "UPDATE operations SET status = 'effect_requested', updated_at = ?1
+             WHERE operation_id = ?2 AND kind = 'rebirth' AND status = 'intent_persisted'
+               AND EXISTS (
+                   SELECT 1 FROM active_transitions t JOIN individuals i ON i.id = t.individual_id
+                   WHERE t.operation_id = ?2 AND i.id = ?3 AND i.current_generation = ?4
+               )",
+            params![
+                Utc::now().to_rfc3339(),
+                op_id.as_str(),
+                individual_id.as_str(),
+                from_generation
+            ],
+        )?;
+        if changed == 0 {
+            return Err(GyumuError::Conflict(format!(
+                "rebirth '{op_id}' cannot claim generation {from_generation} of '{individual_id}'"
+            )));
+        }
+        tx.execute(
+            "INSERT INTO transition_workers VALUES (?1, ?2)",
+            params![individual_id.as_str(), serde_json::to_string(worker)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn transition_owner(
+        &self,
+        id: &IndividualId,
+    ) -> Result<Option<(OperationId, Option<String>)>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT t.operation_id, w.process_identity_json FROM active_transitions t
+             LEFT JOIN transition_workers w ON w.individual_id = t.individual_id
+             WHERE t.individual_id = ?1",
+                [id.as_str()],
+                |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(op, worker)| Ok((OperationId::parse(op)?, worker)))
+            .transpose()
+    }
+
+    pub(crate) fn clear_stale_transition(
+        &self,
+        id: &IndividualId,
+        op: &OperationId,
+        worker: Option<&str>,
+        generation: u32,
+    ) -> Result<bool> {
+        let tx = self.immediate_transaction()?;
+        let deleted = tx.execute(
+            "DELETE FROM active_transitions WHERE individual_id = ?1 AND operation_id = ?2
+             AND (SELECT process_identity_json FROM transition_workers WHERE individual_id = ?1) IS ?3
+             AND EXISTS (SELECT 1 FROM individuals WHERE id = ?1 AND current_generation = ?4)",
+            params![id.as_str(), op.as_str(), worker, generation],
+        )?;
+        if deleted != 0 {
+            tx.execute(
+                "UPDATE operations SET status = 'reconciliation_required', updated_at = ?1
+                 WHERE operation_id = ?2 AND status NOT IN ('committed', 'rejected')",
+                params![Utc::now().to_rfc3339(), op.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(deleted != 0)
     }
 
     pub fn has_transition_lock(&self, individual_id: &IndividualId) -> Result<bool> {
@@ -737,6 +869,47 @@ impl RuntimeStore {
                 if auto_launched { 1 } else { 0 },
                 now
             ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn shells_launched_by(
+        &self,
+        actor: &IndividualId,
+        scope: &WorkScopeId,
+    ) -> Result<Vec<IndividualId>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id FROM individuals i
+             WHERE i.work_scope = ?1 AND i.kind = 'shell' AND EXISTS (
+                 SELECT 1 FROM operations o
+                 WHERE o.kind = 'start_shell' AND o.status = 'committed' AND o.actor_individual_id = ?2
+                   AND json_extract(o.result_json, '$.individual_id') = i.id
+             )",
+        )?;
+        let rows = stmt.query_map(params![scope.as_str(), actor.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.map(|row| IndividualId::parse(row?)).collect()
+    }
+
+    pub(crate) fn discard_uncommitted_generation(
+        &self,
+        id: &IndividualId,
+        generation: u32,
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM generations WHERE individual_id = ?1 AND number = ?2 AND EXISTS (
+                SELECT 1 FROM individuals WHERE id = ?1 AND current_generation < ?2
+            )",
+            params![id.as_str(), generation],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn discard_launch(&self, id: &IndividualId, generation: u32) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM launch_log WHERE individual_id = ?1 AND generation = ?2",
+            params![id.as_str(), generation],
         )?;
         Ok(())
     }
@@ -843,6 +1016,26 @@ impl RuntimeStore {
                 work.updated_at.to_rfc3339(),
             ],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn update_open_local_work(&self, work: &LocalWorkRecord) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE local_work SET artifact_refs_json = ?1, work_state = ?2, checkpoint_json = ?3,
+                outcome_json = ?4, blocker_reason = ?5, blocker_unblock_condition = ?6, updated_at = ?7
+             WHERE work_id = ?8 AND work_state NOT IN ('completed', 'blocked', 'canceled')",
+            params![
+                serde_json::to_string(&work.artifact_refs)?, work.work_state.as_str(),
+                work.checkpoint_json, work.outcome_json, work.blocker_reason,
+                work.blocker_unblock_condition, work.updated_at.to_rfc3339(), work.work_id,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(GyumuError::Conflict(format!(
+                "local work '{}' is no longer open",
+                work.work_id
+            )));
+        }
         Ok(())
     }
 
@@ -959,6 +1152,17 @@ pub(crate) fn contains_lease_token(text: &str) -> bool {
                     })
                 })
         })
+}
+
+fn operation_payload_hash(kind: &str, payload_json: &str) -> Result<String> {
+    if kind == "rebirth" {
+        let mut payload: serde_json::Value = serde_json::from_str(payload_json)?;
+        if let Some(fields) = payload.as_object_mut() {
+            fields.remove("from_generation");
+        }
+        return Ok(sha256_hex(&serde_json::to_string(&payload)?));
+    }
+    Ok(sha256_hex(payload_json))
 }
 
 pub fn sha256_hex(input: &str) -> String {
@@ -1134,4 +1338,110 @@ fn row_to_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionMessage> {
 
 fn to_sql_err<E: std::error::Error + Send + Sync + 'static>(e: E) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_operation_begin_has_one_winner() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join("runtime.db");
+        let ready = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let id = OperationId::parse("concurrent-start").unwrap();
+                        ready.wait();
+                        let store = RuntimeStore::open(&db).unwrap();
+                        let operation =
+                            store.begin_operation(&id, "start_llm", "{}", None).unwrap();
+                        assert!(matches!(
+                            store.begin_operation(&id, "start_llm", "{\"different\":true}", None),
+                            Err(GyumuError::Conflict(_))
+                        ));
+                        matches!(operation, OperationBegin::Proceed(_))
+                    })
+                })
+                .collect();
+            assert_eq!(
+                workers
+                    .into_iter()
+                    .map(|worker| worker.join().unwrap())
+                    .filter(|won| *won)
+                    .count(),
+                1
+            );
+        });
+    }
+
+    #[test]
+    fn rebirth_claim_and_stale_recovery_check_generation_and_lock_owner() {
+        let store = RuntimeStore::open(Path::new(":memory:")).unwrap();
+        let id = IndividualId::parse("gym-fixture").unwrap();
+        let now = Utc::now();
+        store
+            .insert_individual(&Individual {
+                id: id.clone(),
+                kind: SessionKind::Llm,
+                profile_id: ProfileId::default_profile(),
+                current_generation: 2,
+                work_scope: WorkScopeId::generate(),
+                label: None,
+                workdir: ".".into(),
+                created_at: now,
+                updated_at: now,
+            })
+            .unwrap();
+        let op = OperationId::parse("rebirth-fixture").unwrap();
+        let other = OperationId::parse("other-owner").unwrap();
+        let payload = |generation: u32| {
+            serde_json::json!({
+                "individual_id": id, "from_generation": generation, "request": {"reason": "handoff"}
+            })
+            .to_string()
+        };
+        store
+            .begin_operation(&op, "rebirth", &payload(2), Some(id.as_str()))
+            .unwrap();
+        store
+            .update_operation_status(&op, OperationStatus::IntentPersisted, None, None)
+            .unwrap();
+        store.acquire_transition_lock(&id, &other).unwrap();
+        let worker = ProcessIdentity {
+            pid: 123,
+            start_time_ticks: Some(456),
+            tmux_pane_id: None,
+        };
+        assert!(store.claim_rebirth(&id, &op, 2, &worker).is_err());
+        store.release_transition_lock(&id, &other).unwrap();
+        store.acquire_transition_lock(&id, &op).unwrap();
+        assert!(store.claim_rebirth(&id, &op, 1, &worker).is_err());
+        store.claim_rebirth(&id, &op, 2, &worker).unwrap();
+        assert!(store.claim_rebirth(&id, &op, 2, &worker).is_err());
+        assert!(!store.clear_stale_transition(&id, &op, None, 2).unwrap());
+        let (_, worker_json) = store.transition_owner(&id).unwrap().unwrap();
+        assert!(
+            !store
+                .clear_stale_transition(&id, &other, worker_json.as_deref(), 2)
+                .unwrap()
+        );
+        assert!(
+            store
+                .clear_stale_transition(&id, &op, worker_json.as_deref(), 2)
+                .unwrap()
+        );
+        assert!(!store.has_transition_lock(&id).unwrap());
+        assert!(
+            !store
+                .clear_stale_transition(&id, &op, worker_json.as_deref(), 2)
+                .unwrap()
+        );
+        assert!(matches!(
+            store.begin_operation(&op, "rebirth", &payload(3), Some(id.as_str())).unwrap(),
+            OperationBegin::Replay(record) if record.status == OperationStatus::ReconciliationRequired
+        ));
+    }
 }

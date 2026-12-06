@@ -17,7 +17,7 @@ use crate::core::error::{GyumuError, Result};
 use crate::core::ids::{IndividualId, MessageId, OperationId, ProfileId, WorkScopeId};
 use crate::core::model::{
     Generation, Individual, LeaseRecord, OperationStatus, ProviderKind, RuntimeState, SessionKind,
-    SessionMessage, TerminalSession, WorkRef, WorkState,
+    SessionMessage, TerminalSession, WorkRef, WorkState, effective_runtime_state,
 };
 use crate::environment::{
     EnvironmentCapabilities, EnvironmentRequest, ExecutionEnvironment, LocalEnvironment,
@@ -29,7 +29,7 @@ use crate::lifecycle::{
 };
 use crate::memory::MemoryStore;
 use crate::profile::{Profile, ProfileStore, is_link};
-use crate::provider::{ProviderCapabilities, build_adapter};
+use crate::provider::{ProviderCapabilities, ProviderSession, build_adapter};
 use crate::store::{LocalWorkRecord, OperationBegin, RuntimeStore};
 use crate::terminal::tmux::TmuxBackend;
 use crate::terminal::{
@@ -58,6 +58,9 @@ pub struct SessionStatusRow {
     pub work_scope: WorkScopeId,
     pub label: Option<String>,
     pub runtime_state: RuntimeState,
+    pub subagent_running: bool,
+    pub inline_shell_running: bool,
+    pub effective_state: RuntimeState,
     pub work_backend: String,
     pub work_state: Option<WorkState>,
     pub attached: bool,
@@ -70,6 +73,9 @@ pub struct InspectReport {
     pub generation: Generation,
     pub terminal_session: Option<TerminalSession>,
     pub terminal_observation: Option<TerminalObservation>,
+    pub subagent_running: bool,
+    pub inline_shell_running: bool,
+    pub effective_state: RuntimeState,
     pub work: Option<LocalWorkRecord>,
     pub unread_messages: usize,
     pub transition_in_progress: bool,
@@ -79,6 +85,7 @@ pub struct InspectReport {
 pub struct CallerIdentity {
     pub individual_id: IndividualId,
     pub generation: u32,
+    #[serde(skip_serializing, default)]
     pub lease_token: String,
 }
 
@@ -293,12 +300,17 @@ impl GyumuRuntime {
         })?;
         let env_ind = std::env::var("GYUMU_INDIVIDUAL_ID")
             .ok()
-            .map(IndividualId::parse)
-            .transpose()?;
+            .and_then(|id| IndividualId::parse(id).ok())
+            .ok_or_else(|| {
+                GyumuError::Unauthorized("missing or invalid GYUMU_INDIVIDUAL_ID".into())
+            })?;
         let env_gen = std::env::var("GYUMU_GENERATION")
             .ok()
-            .and_then(|s| s.parse::<u32>().ok());
-        self.verify_lease_token(&token, env_ind.as_ref(), env_gen, check_pid_tree)
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| {
+                GyumuError::Unauthorized("missing or invalid GYUMU_GENERATION".into())
+            })?;
+        self.verify_lease_token(&token, Some(&env_ind), Some(env_gen), check_pid_tree)
     }
 
     pub fn verify_lease_token(
@@ -362,16 +374,7 @@ impl GyumuRuntime {
 
         let outcome = self.execute_start_llm(&op_id, &req);
         match outcome {
-            Ok(res) => {
-                let res_json = serde_json::to_string(&res)?;
-                self.store.update_operation_status(
-                    &op_id,
-                    OperationStatus::Committed,
-                    Some(&res_json),
-                    None,
-                )?;
-                Ok(res)
-            }
+            Ok(res) => Ok(res),
             Err(e) => {
                 let _ = self.store.update_operation_status(
                     &op_id,
@@ -413,19 +416,6 @@ impl GyumuRuntime {
             use_worktree: false,
         })?;
 
-        if !req.allow_shared_workdir {
-            let conflicts = self
-                .store
-                .find_active_llm_using_workdir(&env_handle.workdir, None)?;
-            if !conflicts.is_empty() {
-                return Err(GyumuError::Conflict(format!(
-                    "workdir '{}' already has active writable LLM session(s): {:?}",
-                    env_handle.workdir,
-                    conflicts.iter().map(|c| c.as_str()).collect::<Vec<_>>()
-                )));
-            }
-        }
-
         for warning in self.context_manager(None)?.initialize_if_needed()? {
             eprintln!("Warning: {warning}");
         }
@@ -440,6 +430,20 @@ impl GyumuRuntime {
             (None, Some(context)) => WorkScopeId::parse(&context.scope_id)?,
             (None, None) => WorkScopeId::generate(),
         };
+        let reservation = self.store.immediate_transaction()?;
+        if !req.allow_shared_workdir {
+            let conflicts = self
+                .store
+                .find_active_llm_using_workdir(&env_handle.workdir, None)?;
+            if !conflicts.is_empty() {
+                return Err(GyumuError::Conflict(format!(
+                    "workdir '{}' already has active writable LLM session(s): {:?}",
+                    env_handle.workdir,
+                    conflicts.iter().map(|c| c.as_str()).collect::<Vec<_>>()
+                )));
+            }
+        }
+
         self.check_launch_limits(&profile, &work_scope, req.auto_launched)?;
         self.store
             .update_operation_status(op_id, OperationStatus::Validated, None, None)?;
@@ -526,69 +530,105 @@ impl GyumuRuntime {
         self.store
             .update_operation_status(op_id, OperationStatus::IntentPersisted, None, None)?;
 
-        let term_handle = self.terminal.ensure_session(&individual_id)?;
-        self.store
-            .update_operation_status(op_id, OperationStatus::EffectRequested, None, None)?;
-
-        let ai_proc = self.terminal.start_ai(&term_handle, &prepared.spec)?;
-        let shell_pane = self.terminal.ensure_shell(
-            &term_handle,
-            &ShellSpec {
-                shell: None,
-                initial_command: None,
-                workdir: env_handle.workdir.clone(),
-                env: self.build_shell_env(&individual_id, &work_scope),
-            },
-        )?;
-
-        self.store
-            .update_lease_pid(&lease.lease_token, ai_proc.process_identity.pid)?;
-        self.store.update_generation_state(
-            &individual_id,
-            1,
-            RuntimeState::Running,
-            Some(&ai_proc.process_identity),
-        )?;
-        self.store.upsert_terminal_session(&TerminalSession {
-            individual_id: individual_id.clone(),
-            backend: "tmux".to_string(),
-            socket_name: term_handle.socket_name.clone(),
-            session_handle: term_handle.session_name.clone(),
-            ai_handle: Some(ai_proc.pane.pane_id.clone()),
-            shell_handle: Some(shell_pane.pane_id.clone()),
-            updated_at: Utc::now(),
-        })?;
         self.store
             .record_launch(&work_scope, &individual_id, 1, req.auto_launched)?;
-        self.store.record_event(
-            Some(&individual_id),
-            Some(1),
-            "individual.started",
-            &json!({
-                "provider": provider.as_str(),
-                "profile": profile_id.as_str(),
-                "work_scope": work_scope.as_str(),
-                "auto_launched": req.auto_launched
-            }),
-        )?;
         self.store
-            .update_operation_status(op_id, OperationStatus::EffectObserved, None, None)?;
+            .update_operation_status(op_id, OperationStatus::EffectRequested, None, None)?;
+        let term_handle = self.terminal.ensure_session(&individual_id)?;
+        reservation.commit()?;
 
-        Ok(StartLlmResult {
+        let launched = (|| {
+            let ai_proc = self.terminal.start_ai(&term_handle, &prepared.spec)?;
+            let shell_pane = self.terminal.ensure_shell(
+                &term_handle,
+                &ShellSpec {
+                    shell: None,
+                    initial_command: None,
+                    workdir: env_handle.workdir.clone(),
+                    env: self.build_shell_env(&individual_id, &work_scope),
+                },
+            )?;
+
+            let tx = self.store.immediate_transaction()?;
+            self.store
+                .update_lease_pid(&lease.lease_token, ai_proc.process_identity.pid)?;
+            self.store.update_generation_state(
+                &individual_id,
+                1,
+                RuntimeState::Running,
+                Some(&ai_proc.process_identity),
+            )?;
+            self.store.upsert_terminal_session(&TerminalSession {
+                individual_id: individual_id.clone(),
+                backend: "tmux".to_string(),
+                socket_name: term_handle.socket_name.clone(),
+                session_handle: term_handle.session_name.clone(),
+                ai_handle: Some(ai_proc.pane.pane_id.clone()),
+                shell_handle: Some(shell_pane.pane_id.clone()),
+                updated_at: Utc::now(),
+            })?;
+            self.store.record_event(
+                Some(&individual_id),
+                Some(1),
+                "individual.started",
+                &json!({
+                    "provider": provider.as_str(),
+                    "profile": profile_id.as_str(),
+                    "work_scope": work_scope.as_str(),
+                    "auto_launched": req.auto_launched
+                }),
+            )?;
+            self.store.update_operation_status(
+                op_id,
+                OperationStatus::EffectObserved,
+                None,
+                None,
+            )?;
+
+            let result = StartLlmResult {
+                individual_id: individual_id.clone(),
+                generation: 1,
+                provider,
+                profile_id,
+                work_scope,
+                work_reference: work_ref.map(|w| w.reference),
+                tmux_socket: term_handle.socket_name.clone(),
+                tmux_session: term_handle.session_name.clone(),
+                ai_pane_id: ai_proc.pane.pane_id,
+                shell_pane_id: shell_pane.pane_id,
+                context_file: context_pack.context_file.to_string_lossy().to_string(),
+                replayed: false,
+            };
+            self.store.update_operation_status(
+                op_id,
+                OperationStatus::Committed,
+                Some(&serde_json::to_string(&result)?),
+                None,
+            )?;
+            tx.commit()?;
+            Ok(result)
+        })();
+        if launched.is_err() {
+            let close = self.terminal.close(&term_handle);
+            self.rollback_launch(&individual_id, 1)?;
+            close?;
+        }
+        launched
+    }
+
+    fn rollback_launch(&self, individual_id: &IndividualId, generation: u32) -> Result<()> {
+        let tx = self.store.immediate_transaction()?;
+        self.store
+            .revoke_leases_for_generation(individual_id, generation)?;
+        self.store.update_generation_state(
             individual_id,
-            generation: 1,
-            provider,
-            profile_id,
-            work_scope,
-            work_reference: work_ref.map(|w| w.reference),
-            tmux_socket: term_handle.socket_name,
-            tmux_session: term_handle.session_name,
-            ai_pane_id: ai_proc.pane.pane_id,
-            shell_pane_id: shell_pane.pane_id,
-            lease_token: lease.lease_token,
-            context_file: context_pack.context_file.to_string_lossy().to_string(),
-            replayed: false,
-        })
+            generation,
+            RuntimeState::Faulted,
+            None,
+        )?;
+        self.store.discard_launch(individual_id, generation)?;
+        tx.commit()?;
+        Ok(())
     }
 
     // ---- Standalone Shell Sessions (Timeout-free long-running execution & monitoring) ----
@@ -598,6 +638,26 @@ impl GyumuRuntime {
         req: StartShellRequest,
         actor_individual_id: Option<&str>,
     ) -> Result<StartShellResult> {
+        let actor = actor_individual_id
+            .map(|actor| {
+                let id = IndividualId::parse(actor)?;
+                let individual = self
+                    .store
+                    .get_individual(&id)?
+                    .filter(|individual| individual.kind == SessionKind::Llm)
+                    .ok_or_else(|| {
+                        GyumuError::Unauthorized(format!("invalid LLM shell actor '{id}'"))
+                    })?;
+                let profile = self.profiles.load(&individual.profile_id)?;
+                if !profile.config.policy.allow_shell_launch {
+                    return Err(GyumuError::Unauthorized(format!(
+                        "profile '{}' does not allow launching shell sessions",
+                        individual.profile_id
+                    )));
+                }
+                Ok(individual)
+            })
+            .transpose()?;
         let op_id = req
             .operation_id
             .clone()
@@ -623,7 +683,33 @@ impl GyumuRuntime {
             OperationBegin::Proceed(_) => {}
         }
 
-        let work_scope = req.work_scope.clone().unwrap_or_else(WorkScopeId::generate);
+        let launched = self.execute_start_shell(&op_id, req, actor.as_ref());
+        if let Err(error) = &launched {
+            self.store.update_operation_status(
+                &op_id,
+                OperationStatus::Rejected,
+                None,
+                Some(&error.to_string()),
+            )?;
+        }
+        launched
+    }
+
+    fn execute_start_shell(
+        &self,
+        op_id: &OperationId,
+        req: StartShellRequest,
+        actor: Option<&Individual>,
+    ) -> Result<StartShellResult> {
+        let work_scope = req
+            .work_scope
+            .clone()
+            .or_else(|| {
+                actor
+                    .as_ref()
+                    .map(|individual| individual.work_scope.clone())
+            })
+            .unwrap_or_else(WorkScopeId::generate);
         let workdir_req = req
             .workdir
             .clone()
@@ -633,6 +719,7 @@ impl GyumuRuntime {
             read_only: false,
             use_worktree: false,
         })?;
+        let reservation = self.store.immediate_transaction()?;
         let individual_id = self.store.next_individual_id(SessionKind::Shell)?;
         let now = Utc::now();
 
@@ -661,63 +748,74 @@ impl GyumuRuntime {
             updated_at: now,
         })?;
         self.store
-            .update_operation_status(&op_id, OperationStatus::IntentPersisted, None, None)?;
+            .update_operation_status(op_id, OperationStatus::IntentPersisted, None, None)?;
 
         let term_handle = self.terminal.ensure_session(&individual_id)?;
-        let shell_proc = self.terminal.start_standalone_shell(
-            &term_handle,
-            &ShellSpec {
-                shell: req.shell.clone(),
-                initial_command: req.command.clone(),
-                workdir: env_handle.workdir,
-                env: self.build_shell_env(&individual_id, &work_scope),
-            },
-        )?;
+        reservation.commit()?;
+        let launched: Result<StartShellResult> = (|| {
+            let shell_proc = self.terminal.start_standalone_shell(
+                &term_handle,
+                &ShellSpec {
+                    shell: req.shell.clone(),
+                    initial_command: req.command.clone(),
+                    workdir: env_handle.workdir,
+                    env: self.build_shell_env(&individual_id, &work_scope),
+                },
+            )?;
 
-        self.store.update_generation_state(
-            &individual_id,
-            1,
-            RuntimeState::Running,
-            Some(&shell_proc.process_identity),
-        )?;
-        self.store.upsert_terminal_session(&TerminalSession {
-            individual_id: individual_id.clone(),
-            backend: "tmux".to_string(),
-            socket_name: term_handle.socket_name.clone(),
-            session_handle: term_handle.session_name.clone(),
-            ai_handle: None,
-            shell_handle: Some(shell_proc.pane.pane_id.clone()),
-            updated_at: Utc::now(),
-        })?;
-        self.store.record_event(
-            Some(&individual_id),
-            Some(1),
-            "shell.started",
-            &json!({
-                "work_scope": work_scope.as_str(),
-                "label": req.label,
-                "command": req.command
-            }),
-        )?;
+            let tx = self.store.immediate_transaction()?;
+            self.store.update_generation_state(
+                &individual_id,
+                1,
+                RuntimeState::Running,
+                Some(&shell_proc.process_identity),
+            )?;
+            self.store.upsert_terminal_session(&TerminalSession {
+                individual_id: individual_id.clone(),
+                backend: "tmux".to_string(),
+                socket_name: term_handle.socket_name.clone(),
+                session_handle: term_handle.session_name.clone(),
+                ai_handle: None,
+                shell_handle: Some(shell_proc.pane.pane_id.clone()),
+                updated_at: Utc::now(),
+            })?;
+            self.store.record_event(
+                Some(&individual_id),
+                Some(1),
+                "shell.started",
+                &json!({
+                    "work_scope": work_scope.as_str(),
+                    "label": req.label,
+                    "command": req.command
+                }),
+            )?;
 
-        let result = StartShellResult {
-            individual_id,
-            work_scope,
-            label: req.label,
-            tmux_socket: term_handle.socket_name,
-            tmux_session: term_handle.session_name,
-            shell_pane_id: shell_proc.pane.pane_id,
-            pid: shell_proc.process_identity.pid,
-            replayed: false,
-        };
-        let res_json = serde_json::to_string(&result)?;
-        self.store.update_operation_status(
-            &op_id,
-            OperationStatus::Committed,
-            Some(&res_json),
-            None,
-        )?;
-        Ok(result)
+            let result = StartShellResult {
+                individual_id: individual_id.clone(),
+                work_scope,
+                label: req.label,
+                tmux_socket: term_handle.socket_name.clone(),
+                tmux_session: term_handle.session_name.clone(),
+                shell_pane_id: shell_proc.pane.pane_id,
+                pid: shell_proc.process_identity.pid,
+                replayed: false,
+            };
+            let res_json = serde_json::to_string(&result)?;
+            self.store.update_operation_status(
+                op_id,
+                OperationStatus::Committed,
+                Some(&res_json),
+                None,
+            )?;
+            tx.commit()?;
+            Ok(result)
+        })();
+        if launched.is_err() {
+            let close = self.terminal.close(&term_handle);
+            self.rollback_launch(&individual_id, 1)?;
+            close?;
+        }
+        launched
     }
 
     /// Wait up to `timeout_secs` for a shell session command to finish without killing it on timeout.
@@ -788,7 +886,16 @@ impl GyumuRuntime {
             .or_else(|| caller_ind.as_ref().map(|i| i.profile_id.clone()))
             .unwrap_or_else(ProfileId::default_profile);
         let profile = self.profiles.load(&profile_id)?;
-        if !profile.config.policy.allow_split {
+        if !profile.config.policy.allow_split
+            || !profile.config.policy.allow_auto_split
+            || caller_ind
+                .as_ref()
+                .map(|caller| self.profiles.load(&caller.profile_id))
+                .transpose()?
+                .is_some_and(|caller| {
+                    !caller.config.policy.allow_split || !caller.config.policy.allow_auto_split
+                })
+        {
             return Err(GyumuError::Unauthorized(format!(
                 "profile '{profile_id}' policy disallows split"
             )));
@@ -820,8 +927,7 @@ impl GyumuRuntime {
             workdir: req.workdir.clone(),
             detach: true,
             auto_launched: true,
-            // Read-only splits (e.g., review) can share the same workdir safely; writable splits cannot.
-            allow_shared_workdir: req.read_only,
+            allow_shared_workdir: req.allow_shared_workdir,
             initial_prompt: None,
             initial_work: Some(SetWorkRequest {
                 work_scope,
@@ -890,15 +996,25 @@ impl GyumuRuntime {
         )? {
             OperationBegin::Replay(rec) => {
                 if let Some(res_json) = rec.result_json {
-                    let mut parsed: RebirthResult = serde_json::from_str(&res_json)?;
-                    parsed.replayed = true;
-                    return Ok(parsed);
+                    let mut result: RebirthResult = serde_json::from_str(&res_json)?;
+                    result.replayed = true;
+                    return Ok(result);
                 }
+                if matches!(
+                    rec.status,
+                    OperationStatus::ReconciliationRequired | OperationStatus::Rejected
+                ) {
+                    return Err(GyumuError::Conflict(format!(
+                        "rebirth '{op_id}' is {}",
+                        rec.status.as_str()
+                    )));
+                }
+                let original: RebirthTransitionPayload = serde_json::from_str(&rec.payload_json)?;
                 return Ok(RebirthResult {
                     operation_id: op_id,
                     individual_id: individual_id.clone(),
-                    previous_generation: ind.current_generation,
-                    new_generation: ind.current_generation + 1,
+                    previous_generation: original.from_generation,
+                    new_generation: original.from_generation + 1,
                     status: rec.status.as_str().to_string(),
                     context_file: None,
                     replayed: true,
@@ -907,45 +1023,28 @@ impl GyumuRuntime {
             OperationBegin::Proceed(_) => {}
         }
 
-        let profile = self.profiles.load(&ind.profile_id)?;
-        if !profile.config.policy.allow_rebirth {
-            let err = GyumuError::Unauthorized(format!(
-                "profile '{}' policy disallows rebirth",
-                ind.profile_id
-            ));
-            let _ = self.store.update_operation_status(
-                &op_id,
-                OperationStatus::Rejected,
-                None,
-                Some(&err.to_string()),
-            );
-            return Err(err);
-        }
+        let schedule = (|| {
+            let profile = self.profiles.load(&ind.profile_id)?;
+            if !profile.config.policy.allow_rebirth {
+                return Err(GyumuError::Unauthorized(format!(
+                    "profile '{}' policy disallows rebirth",
+                    ind.profile_id
+                )));
+            }
+            let tx = self.store.immediate_transaction()?;
+            if self
+                .store
+                .get_individual(individual_id)?
+                .is_none_or(|current| current.current_generation != ind.current_generation)
+            {
+                return Err(GyumuError::Conflict(format!(
+                    "generation of '{individual_id}' changed"
+                )));
+            }
+            self.check_rebirth_limits(&profile, &ind.work_scope)?;
+            self.store.acquire_transition_lock(individual_id, &op_id)?;
+            tx.commit()?;
 
-        // Check scope generation & auto-launch budgets (never reset on rebirth).
-        if let Err(e) = self.check_rebirth_limits(&profile, &ind.work_scope) {
-            let _ = self.store.update_operation_status(
-                &op_id,
-                OperationStatus::Rejected,
-                None,
-                Some(&e.to_string()),
-            );
-            return Err(e);
-        }
-
-        // T18: Acquire exclusive transition lock on this individual.
-        if let Err(e) = self.store.acquire_transition_lock(individual_id, &op_id) {
-            let _ = self.store.update_operation_status(
-                &op_id,
-                OperationStatus::Rejected,
-                None,
-                Some(&e.to_string()),
-            );
-            return Err(e);
-        }
-
-        // Persist the handoff before changing the active generation.
-        let retain = (|| {
             if let Some(checkpoint) = &req.checkpoint
                 && let Some(reference) = self.context_generation(individual_id)?.work_ref
             {
@@ -953,9 +1052,33 @@ impl GyumuRuntime {
                 self.context_manager(Some(&reference))?
                     .checkpoint(&reference, checkpoint, &handoff)?;
             }
-            Ok::<(), GyumuError>(())
+            let tx = self.store.immediate_transaction()?;
+            if !self
+                .store
+                .transition_owner(individual_id)?
+                .is_some_and(|(owner, _)| owner == op_id)
+            {
+                return Err(GyumuError::Conflict(format!(
+                    "rebirth '{op_id}' lost its transition lock"
+                )));
+            }
+            self.store.update_operation_status(
+                &op_id,
+                OperationStatus::IntentPersisted,
+                None,
+                None,
+            )?;
+            self.store.record_event(
+                Some(individual_id), Some(ind.current_generation), "rebirth.intent_persisted",
+                &json!({ "operation_id": op_id.as_str(), "reason": req.reason, "clear_only": req.clear_only }),
+            )?;
+            tx.commit()?;
+            if async_handoff {
+                self.spawn_detached_transition_helper(&op_id)?;
+            }
+            Ok(())
         })();
-        if let Err(error) = retain {
+        if let Err(error) = schedule {
             self.store.release_transition_lock(individual_id, &op_id)?;
             self.store.update_operation_status(
                 &op_id,
@@ -966,24 +1089,13 @@ impl GyumuRuntime {
             return Err(error);
         }
 
-        self.store
-            .update_operation_status(&op_id, OperationStatus::IntentPersisted, None, None)?;
-        self.store.record_event(
-            Some(individual_id),
-            Some(ind.current_generation),
-            "rebirth.intent_persisted",
-            &json!({ "operation_id": op_id.as_str(), "reason": req.reason, "clear_only": req.clear_only }),
-        )?;
-
         if async_handoff {
-            // Proposal 2: Spawn detached one-shot helper outside caller's process group (setsid).
-            self.spawn_detached_transition_helper(&op_id)?;
             Ok(RebirthResult {
                 operation_id: op_id,
                 individual_id: individual_id.clone(),
                 previous_generation: ind.current_generation,
                 new_generation: ind.current_generation + 1,
-                status: "scheduled".to_string(),
+                status: "scheduled".into(),
                 context_file: None,
                 replayed: false,
             })
@@ -1010,6 +1122,7 @@ impl GyumuRuntime {
             .arg(&data_dir)
             .arg("_transition")
             .arg(op_id.as_str())
+            .env_remove("GYUMU_LEASE_TOKEN")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1022,6 +1135,7 @@ impl GyumuRuntime {
                 .arg(&data_dir)
                 .arg("_transition")
                 .arg(op_id.as_str())
+                .env_remove("GYUMU_LEASE_TOKEN")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -1039,33 +1153,33 @@ impl GyumuRuntime {
             .store
             .get_operation(op_id)?
             .ok_or_else(|| GyumuError::NotFound(format!("operation '{op_id}'")))?;
+        if op.kind != "rebirth" {
+            return Err(GyumuError::Conflict(format!(
+                "operation '{op_id}' is not a rebirth"
+            )));
+        }
         let payload: RebirthTransitionPayload = serde_json::from_str(&op.payload_json)?;
         let individual_id = &payload.individual_id;
+        self.store.claim_rebirth(
+            individual_id,
+            op_id,
+            payload.from_generation,
+            &LocalEnvironment::capture_identity(std::process::id(), None),
+        )?;
 
-        let res = self.execute_rebirth_inner(op_id, &payload, stop_wait);
-        match res {
-            Ok(rebirth_res) => {
-                let res_json = serde_json::to_string(&rebirth_res)?;
-                self.store.update_operation_status(
-                    op_id,
-                    OperationStatus::Committed,
-                    Some(&res_json),
-                    None,
-                )?;
-                let _ = self.store.release_transition_lock(individual_id, op_id);
-                Ok(rebirth_res)
-            }
-            Err(e) => {
-                let _ = self.store.update_operation_status(
-                    op_id,
-                    OperationStatus::ReconciliationRequired,
-                    None,
-                    Some(&e.to_string()),
-                );
-                let _ = self.store.release_transition_lock(individual_id, op_id);
-                Err(e)
-            }
+        let result = self.execute_rebirth_inner(op_id, &payload, stop_wait);
+        if let Err(error) = &result {
+            let tx = self.store.immediate_transaction()?;
+            self.store.update_operation_status(
+                op_id,
+                OperationStatus::ReconciliationRequired,
+                None,
+                Some(&error.to_string()),
+            )?;
+            self.store.release_transition_lock(individual_id, op_id)?;
+            tx.commit()?;
         }
+        result
     }
 
     fn execute_rebirth_inner(
@@ -1081,9 +1195,9 @@ impl GyumuRuntime {
             .ok_or_else(|| GyumuError::NotFound(format!("individual '{individual_id}'")))?;
         let old_gen = self
             .store
-            .get_generation(individual_id, ind.current_generation)?
+            .get_generation(individual_id, payload.from_generation)?
             .ok_or_else(|| {
-                GyumuError::NotFound(format!("generation {}", ind.current_generation))
+                GyumuError::NotFound(format!("generation {}", payload.from_generation))
             })?;
 
         let new_gen_num = old_gen.number + 1;
@@ -1096,8 +1210,6 @@ impl GyumuRuntime {
             RuntimeState::Stopping,
             None,
         )?;
-        self.store
-            .update_operation_status(op_id, OperationStatus::EffectRequested, None, None)?;
 
         if let Some(pid_id) = &old_gen.process_identity {
             let _ = LocalEnvironment::send_sigterm_if_same(pid_id)?;
@@ -1170,6 +1282,7 @@ impl GyumuRuntime {
             generation_dir: &gen_dir,
         })?;
 
+        let reservation = self.store.immediate_transaction()?;
         let new_lease = self.store.issue_lease(individual_id, new_gen_num, None)?;
         let base_env = self.build_ai_env(
             individual_id,
@@ -1197,58 +1310,88 @@ impl GyumuRuntime {
 
         // 3. Start fresh native CLI inside the SAME tmux session's `ai` window (Shell preserved!).
         let term_handle = self.terminal.ensure_session(individual_id)?;
-        let ai_proc = self.terminal.start_ai(&term_handle, &prepared.spec)?;
-        let shell_pane = self.terminal.ensure_shell(
-            &term_handle,
-            &ShellSpec {
-                shell: None,
-                initial_command: None,
-                workdir: ind.workdir.clone(),
-                env: self.build_shell_env(individual_id, &ind.work_scope),
-            },
-        )?;
+        let old_shell = self
+            .observe_individual(individual_id)?
+            .and_then(|obs| obs.shell_pane)
+            .filter(|pane| !pane.dead);
+        reservation.commit()?;
+        let launched = (|| {
+            let ai_proc = self.terminal.start_ai(&term_handle, &prepared.spec)?;
+            let shell_pane = self.terminal.ensure_shell(
+                &term_handle,
+                &ShellSpec {
+                    shell: None,
+                    initial_command: None,
+                    workdir: ind.workdir.clone(),
+                    env: self.build_shell_env(individual_id, &ind.work_scope),
+                },
+            )?;
 
-        self.store
-            .update_lease_pid(&new_lease.lease_token, ai_proc.process_identity.pid)?;
-        self.store
-            .update_individual_generation(individual_id, new_gen_num)?;
-        self.store.update_generation_state(
-            individual_id,
-            new_gen_num,
-            RuntimeState::Running,
-            Some(&ai_proc.process_identity),
-        )?;
-        self.store.upsert_terminal_session(&TerminalSession {
-            individual_id: individual_id.clone(),
-            backend: "tmux".to_string(),
-            socket_name: term_handle.socket_name,
-            session_handle: term_handle.session_name,
-            ai_handle: Some(ai_proc.pane.pane_id),
-            shell_handle: Some(shell_pane.pane_id),
-            updated_at: Utc::now(),
-        })?;
-        self.store
-            .record_launch(&ind.work_scope, individual_id, new_gen_num, true)?;
-        self.store.record_event(
-            Some(individual_id),
-            Some(new_gen_num),
-            "rebirth.committed",
-            &json!({
-                "from_generation": old_gen.number,
-                "to_generation": new_gen_num,
-                "reason": payload.request.reason
-            }),
-        )?;
+            let tx = self.store.immediate_transaction()?;
+            self.store
+                .update_lease_pid(&new_lease.lease_token, ai_proc.process_identity.pid)?;
+            self.store
+                .update_individual_generation(individual_id, new_gen_num)?;
+            self.store.update_generation_state(
+                individual_id,
+                new_gen_num,
+                RuntimeState::Running,
+                Some(&ai_proc.process_identity),
+            )?;
+            self.store.upsert_terminal_session(&TerminalSession {
+                individual_id: individual_id.clone(),
+                backend: "tmux".to_string(),
+                socket_name: term_handle.socket_name.clone(),
+                session_handle: term_handle.session_name.clone(),
+                ai_handle: Some(ai_proc.pane.pane_id),
+                shell_handle: Some(shell_pane.pane_id),
+                updated_at: Utc::now(),
+            })?;
+            self.store
+                .record_launch(&ind.work_scope, individual_id, new_gen_num, true)?;
+            self.store.record_event(
+                Some(individual_id),
+                Some(new_gen_num),
+                "rebirth.committed",
+                &json!({
+                    "from_generation": old_gen.number,
+                    "to_generation": new_gen_num,
+                    "reason": payload.request.reason
+                }),
+            )?;
 
-        Ok(RebirthResult {
-            operation_id: op_id.clone(),
-            individual_id: individual_id.clone(),
-            previous_generation: old_gen.number,
-            new_generation: new_gen_num,
-            status: "committed".to_string(),
-            context_file: Some(context_pack.context_file.to_string_lossy().to_string()),
-            replayed: false,
-        })
+            let result = RebirthResult {
+                operation_id: op_id.clone(),
+                individual_id: individual_id.clone(),
+                previous_generation: old_gen.number,
+                new_generation: new_gen_num,
+                status: "committed".to_string(),
+                context_file: Some(context_pack.context_file.to_string_lossy().to_string()),
+                replayed: false,
+            };
+            self.store.update_operation_status(
+                op_id,
+                OperationStatus::Committed,
+                Some(&serde_json::to_string(&result)?),
+                None,
+            )?;
+            self.store.release_transition_lock(individual_id, op_id)?;
+            tx.commit()?;
+            Ok(result)
+        })();
+        if launched.is_err() {
+            let cleanup = self
+                .terminal
+                .rollback_ai_launch(&term_handle, old_shell.is_some());
+            let tx = self.store.immediate_transaction()?;
+            self.store
+                .revoke_leases_for_generation(individual_id, new_gen_num)?;
+            self.store
+                .discard_uncommitted_generation(individual_id, new_gen_num)?;
+            tx.commit()?;
+            cleanup?;
+        }
+        launched
     }
 
     // ---- Work Operations (Local Adapter: set / inspect / checkpoint / finish / block / collect) ----
@@ -1661,7 +1804,7 @@ impl GyumuRuntime {
 
     /// Stop AI process only; preserves user Shell window (T14).
     /// Sends SIGTERM -> SIGHUP (with PID reuse guard) and waits for confirmed stop before recording Exited.
-    pub fn stop_ai(&self, id: &IndividualId) -> Result<()> {
+    pub fn stop_ai(&self, id: &IndividualId) -> Result<RuntimeState> {
         let ind = self
             .store
             .get_individual(id)?
@@ -1671,12 +1814,32 @@ impl GyumuRuntime {
             .get_current_generation(id)?
             .ok_or_else(|| GyumuError::NotFound(format!("generation for '{id}'")))?;
 
+        if self.store.has_transition_lock(id)? {
+            return Err(GyumuError::Conflict(format!(
+                "rebirth in progress for '{id}'"
+            )));
+        }
+        if gen_rec.runtime_state == RuntimeState::Prepared
+            && self.store.get_terminal_session(id)?.is_none()
+        {
+            return Ok(RuntimeState::Unknown);
+        }
         self.store
             .update_generation_state(id, gen_rec.number, RuntimeState::Stopping, None)?;
         self.store
             .revoke_leases_for_generation(id, gen_rec.number)?;
 
-        let mut confirmed = true;
+        let mut confirmed = gen_rec.runtime_state == RuntimeState::Exited;
+        if gen_rec.process_identity.is_none() && !confirmed {
+            confirmed = self.observe_individual(id)?.is_some_and(|obs| {
+                let pane = if ind.kind == SessionKind::Shell {
+                    obs.shell_pane
+                } else {
+                    obs.ai_pane
+                };
+                obs.server_alive && obs.session_exists && pane.is_none_or(|pane| pane.dead)
+            });
+        }
         if let Some(pid_id) = &gen_rec.process_identity {
             let _ = LocalEnvironment::send_signal_if_same(pid_id, "TERM")?;
             let deadline_term = Instant::now() + Duration::from_millis(1200);
@@ -1718,14 +1881,16 @@ impl GyumuRuntime {
         self.store.record_event(
             Some(id),
             Some(gen_rec.number),
-            if ind.kind == SessionKind::Shell {
+            if !confirmed {
+                "runtime.stop_unconfirmed"
+            } else if ind.kind == SessionKind::Shell {
                 "shell.stopped"
             } else {
                 "ai.stopped"
             },
             &json!({ "shell_preserved": ind.kind == SessionKind::Llm, "confirmed": confirmed }),
         )?;
-        Ok(())
+        Ok(final_state)
     }
 
     pub fn close_shell(&self, id: &IndividualId) -> Result<()> {
@@ -1777,7 +1942,13 @@ impl GyumuRuntime {
             .get_current_generation(id)?
             .ok_or_else(|| GyumuError::NotFound(format!("generation for '{id}'")))?;
 
+        if self.store.has_transition_lock(id)? {
+            return Ok(gen_rec.runtime_state);
+        }
         let obs = self.observe_individual(id)?;
+        if obs.is_none() && gen_rec.runtime_state == RuntimeState::Prepared {
+            return Ok(RuntimeState::Prepared);
+        }
         let observed_state =
             Self::observed_runtime_state(ind.kind, gen_rec.runtime_state, obs.as_ref());
 
@@ -1828,6 +1999,9 @@ impl GyumuRuntime {
                         Some(0) => RuntimeState::Exited,
                         _ => RuntimeState::Faulted,
                     },
+                    Some(_) if matches!(state, RuntimeState::Waiting | RuntimeState::Stopping) => {
+                        state
+                    }
                     Some(_) => RuntimeState::Running,
                     None => {
                         if state.is_active() {
@@ -1852,6 +2026,7 @@ impl GyumuRuntime {
         self.session_rows(true)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn observe_sessions(&self) -> Result<Vec<SessionStatusRow>> {
         self.session_rows(false)
     }
@@ -1901,6 +2076,10 @@ impl GyumuRuntime {
                 .and_then(|o| o.shell_pane.as_ref())
                 .map(|p| !p.dead)
                 .unwrap_or(false);
+            let (subagent_running, inline_shell_running) =
+                self.auxiliary_activity(&ind, gen_rec.as_ref())?;
+            let effective_state =
+                effective_runtime_state(observed_state, subagent_running, inline_shell_running);
             rows.push(SessionStatusRow {
                 id: ind.id,
                 kind: ind.kind,
@@ -1910,6 +2089,9 @@ impl GyumuRuntime {
                 work_scope: ind.work_scope,
                 label: ind.label,
                 runtime_state: observed_state,
+                subagent_running,
+                inline_shell_running,
+                effective_state,
                 work_backend,
                 work_state,
                 attached,
@@ -1917,6 +2099,43 @@ impl GyumuRuntime {
             });
         }
         Ok(rows)
+    }
+
+    fn auxiliary_activity(
+        &self,
+        individual: &Individual,
+        generation: Option<&Generation>,
+    ) -> Result<(bool, bool)> {
+        let Some(generation) = generation.filter(|_| individual.kind == SessionKind::Llm) else {
+            return Ok((false, false));
+        };
+        let provider = build_adapter(generation.provider)?.observe(&ProviderSession {
+            provider: generation.provider,
+            provider_session_id: generation.provider_session_id.clone(),
+            workdir: individual.workdir.clone(),
+        })?;
+        let subagent_running = provider.subagent_running;
+        if provider.inline_shell_running {
+            return Ok((subagent_running, true));
+        }
+        for shell in self
+            .store
+            .shells_launched_by(&individual.id, &individual.work_scope)?
+        {
+            if self.observe_individual(&shell)?.is_some_and(|obs| {
+                obs.server_alive
+                    && obs.session_exists
+                    && obs.shell_pane.is_some_and(|pane| !pane.dead)
+            }) {
+                return Ok((subagent_running, true));
+            }
+        }
+        let inline_shell_running = generation.runtime_state.is_active()
+            && generation
+                .process_identity
+                .as_ref()
+                .is_some_and(LocalEnvironment::has_shell_descendant);
+        Ok((subagent_running, inline_shell_running))
     }
 
     pub fn inspect(&self, id: &IndividualId) -> Result<InspectReport> {
@@ -1940,11 +2159,21 @@ impl GyumuRuntime {
             .list_messages(Some(&individual.work_scope), Some(id.as_str()), true, 100)?
             .len();
         let transition_in_progress = self.store.has_transition_lock(id)?;
+        let (subagent_running, inline_shell_running) =
+            self.auxiliary_activity(&individual, Some(&generation))?;
+        let effective_state = effective_runtime_state(
+            generation.runtime_state,
+            subagent_running,
+            inline_shell_running,
+        );
         Ok(InspectReport {
             individual,
             generation,
             terminal_session,
             terminal_observation,
+            subagent_running,
+            inline_shell_running,
+            effective_state,
             work,
             unread_messages,
             transition_in_progress,
@@ -1958,7 +2187,7 @@ impl GyumuRuntime {
             .get_current_generation(id)?
             .ok_or_else(|| GyumuError::NotFound(format!("individual '{id}'")))?;
         let previous_state = gen_before.runtime_state;
-        let observed_state = self.sync_individual(id)?;
+        let mut observed_state = self.sync_individual(id)?;
         let obs = self.observe_individual(id)?;
         let terminal_alive = obs
             .as_ref()
@@ -1977,26 +2206,41 @@ impl GyumuRuntime {
             ));
         }
 
-        // Only clear transition lock if process is confirmed stopped.
         let mut cleared_stale_transition = false;
-        if self.store.has_transition_lock(id)? {
-            let safe_to_clear = gen_before
-                .process_identity
-                .as_ref()
-                .map(|p| self.env.verify_stopped(p).ok() == Some(StopEvidence::ConfirmedStopped))
-                .unwrap_or(true);
-            if safe_to_clear {
-                // Force release stale lock
-                let _ = self.store.record_event(
-                    Some(id),
-                    Some(gen_before.number),
-                    "recover.stale_transition_noted",
-                    &json!({ "safe_to_clear": true }),
-                );
-                cleared_stale_transition = true;
+        if let Some((op, worker_json)) = self.store.transition_owner(id)? {
+            let worker = worker_json
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let worker_stopped = match &worker {
+                Some(worker) => self.env.verify_stopped(worker)? == StopEvidence::ConfirmedStopped,
+                None => true,
+            };
+            let process_stopped = match &gen_before.process_identity {
+                Some(process) => {
+                    self.env.verify_stopped(process)? == StopEvidence::ConfirmedStopped
+                }
+                None => !observed_state.is_active(),
+            };
+            if worker_stopped && process_stopped {
+                cleared_stale_transition = self.store.clear_stale_transition(
+                    id,
+                    &op,
+                    worker_json.as_deref(),
+                    gen_before.number,
+                )?;
+                if cleared_stale_transition {
+                    observed_state = self.sync_individual(id)?;
+                    self.store.record_event(
+                        Some(id),
+                        Some(gen_before.number),
+                        "recover.stale_transition_cleared",
+                        &json!({ "operation_id": op.as_str() }),
+                    )?;
+                }
             } else {
                 notes.push(
-                    "active transition lock kept because old process is still running".to_string(),
+                    "transition lock kept because process or worker stop is unconfirmed".into(),
                 );
             }
         }

@@ -50,6 +50,10 @@ pub struct ProviderSession {
 pub struct ProviderObservation {
     pub provider_session_id: Option<String>,
     pub context_usage_ratio: Option<f64>,
+    #[serde(default)]
+    pub subagent_running: bool,
+    #[serde(default)]
+    pub inline_shell_running: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -148,7 +152,15 @@ pub(crate) fn probe_version(program: &str) -> Option<String> {
 
 pub(crate) fn check_wsl_cross_os(binary_path: &Option<String>) -> Option<String> {
     let p = binary_path.as_deref()?;
-    if LocalEnvironment::is_wsl_windows_mount_path(p) {
+    let resolved = std::fs::canonicalize(p).ok();
+    let path = resolved
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .unwrap_or(p);
+    if (LocalEnvironment::is_wsl_windows_mount_path(p)
+        || LocalEnvironment::is_wsl_windows_mount_path(path))
+        && LocalEnvironment::is_windows_executable(std::path::Path::new(path))
+    {
         Some(format!(
             "WSL resolved Windows-mounted binary '{p}'; install a Linux-native binary in WSL for reliable tmux PTY signals and resize"
         ))

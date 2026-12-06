@@ -171,6 +171,50 @@ impl fmt::Display for RuntimeState {
     }
 }
 
+pub fn effective_runtime_state(
+    main_state: RuntimeState,
+    subagent_running: bool,
+    inline_shell_running: bool,
+) -> RuntimeState {
+    if matches!(
+        main_state,
+        RuntimeState::Prepared | RuntimeState::Starting | RuntimeState::Waiting
+    ) && (subagent_running || inline_shell_running)
+    {
+        RuntimeState::Running
+    } else {
+        main_state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RuntimeState, effective_runtime_state};
+
+    #[test]
+    fn effective_state_covers_every_main_and_auxiliary_state() {
+        use RuntimeState::*;
+        for (main, with_activity) in [
+            (Prepared, Running),
+            (Starting, Running),
+            (Running, Running),
+            (Waiting, Running),
+            (Stopping, Stopping),
+            (Exited, Exited),
+            (Faulted, Faulted),
+            (Unknown, Unknown),
+        ] {
+            assert_eq!(effective_runtime_state(main, false, false), main);
+            for (subagent, shell) in [(true, false), (false, true), (true, true)] {
+                assert_eq!(
+                    effective_runtime_state(main, subagent, shell),
+                    with_activity
+                );
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkState {

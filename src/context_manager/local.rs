@@ -10,6 +10,70 @@ use crate::core::ids::{OperationId, WorkScopeId};
 use crate::core::model::{WorkRef, WorkState};
 use crate::store::{LocalWorkRecord, RuntimeStore};
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_work_rejects_checkpoint_finish_and_repeated_block() {
+        let store = RuntimeStore::open(std::path::Path::new(":memory:")).unwrap();
+        let manager = LocalContextManager::new(&store);
+        let operation = OperationId::parse("work-test").unwrap();
+        let work = manager
+            .set_work(
+                None,
+                &SetWorkRequest {
+                    work_scope: WorkScopeId::generate(),
+                    individual_id: None,
+                    objective: "Review changes".into(),
+                    criteria: vec!["Record findings".into()],
+                    constraints: Vec::new(),
+                    artifact_refs: Vec::new(),
+                    knowledge_refs: Vec::new(),
+                },
+                &operation,
+            )
+            .unwrap();
+        let blocker = BlockerReport {
+            reason: "Missing access".into(),
+            unblock_condition: None,
+        };
+        manager.report_blocked(&work, &blocker, &operation).unwrap();
+        assert!(matches!(
+            manager.checkpoint(
+                &work,
+                &Checkpoint {
+                    summary: "Progress".into(),
+                    next_step: None,
+                    artifact_refs: vec!["artifact:new".into()],
+                },
+                &operation,
+            ),
+            Err(GyumuError::Conflict(_))
+        ));
+        assert!(matches!(
+            manager.report_outcome(
+                &work,
+                &Outcome {
+                    status: WorkState::Completed,
+                    summary: "Done".into(),
+                    evidence: vec!["Existing report".into()],
+                    artifact_refs: Vec::new(),
+                },
+                &operation,
+            ),
+            Err(GyumuError::Conflict(_))
+        ));
+        assert!(matches!(
+            manager.report_blocked(&work, &blocker, &operation),
+            Err(GyumuError::Conflict(_))
+        ));
+        let record = store.get_local_work(&work.reference).unwrap().unwrap();
+        assert_eq!(record.work_state, WorkState::Blocked);
+        assert!(record.artifact_refs.is_empty());
+    }
+}
+
 pub struct LocalContextManager<'a> {
     store: &'a RuntimeStore,
 }
@@ -163,16 +227,11 @@ impl<'a> ContextManager for LocalContextManager<'a> {
         checkpoint: &Checkpoint,
         _operation: &OperationId,
     ) -> Result<()> {
+        let tx = self.store.immediate_transaction()?;
         let mut rec = self
             .store
             .get_local_work(&work.reference)?
             .ok_or_else(|| GyumuError::NotFound(format!("local work '{}'", work.reference)))?;
-        if matches!(rec.work_state, WorkState::Completed | WorkState::Canceled) {
-            return Err(GyumuError::Conflict(format!(
-                "cannot checkpoint terminal work '{}'",
-                work.reference
-            )));
-        }
         rec.checkpoint_json = Some(serde_json::to_string(checkpoint)?);
         for a in &checkpoint.artifact_refs {
             if !rec.artifact_refs.contains(a) {
@@ -183,7 +242,8 @@ impl<'a> ContextManager for LocalContextManager<'a> {
             rec.work_state = WorkState::InProgress;
         }
         rec.updated_at = Utc::now();
-        self.store.upsert_local_work(&rec)?;
+        self.store.update_open_local_work(&rec)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -227,16 +287,11 @@ impl<'a> ContextManager for LocalContextManager<'a> {
             ));
         }
 
+        let tx = self.store.immediate_transaction()?;
         let mut rec = self
             .store
             .get_local_work(&work.reference)?
             .ok_or_else(|| GyumuError::NotFound(format!("local work '{}'", work.reference)))?;
-        if matches!(rec.work_state, WorkState::Completed | WorkState::Canceled) {
-            return Err(GyumuError::Conflict(format!(
-                "work '{}' is already terminal ({})",
-                work.reference, rec.work_state
-            )));
-        }
         rec.work_state = outcome.status;
         rec.outcome_json = Some(serde_json::to_string(outcome)?);
         for a in &outcome.artifact_refs {
@@ -245,7 +300,8 @@ impl<'a> ContextManager for LocalContextManager<'a> {
             }
         }
         rec.updated_at = Utc::now();
-        self.store.upsert_local_work(&rec)?;
+        self.store.update_open_local_work(&rec)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -260,21 +316,17 @@ impl<'a> ContextManager for LocalContextManager<'a> {
                 "blocker reason must not be empty".to_string(),
             ));
         }
+        let tx = self.store.immediate_transaction()?;
         let mut rec = self
             .store
             .get_local_work(&work.reference)?
             .ok_or_else(|| GyumuError::NotFound(format!("local work '{}'", work.reference)))?;
-        if matches!(rec.work_state, WorkState::Completed | WorkState::Canceled) {
-            return Err(GyumuError::Conflict(format!(
-                "cannot mark terminal work '{}' as blocked",
-                work.reference
-            )));
-        }
         rec.work_state = WorkState::Blocked;
         rec.blocker_reason = Some(blocker.reason.clone());
         rec.blocker_unblock_condition = blocker.unblock_condition.clone();
         rec.updated_at = Utc::now();
-        self.store.upsert_local_work(&rec)?;
+        self.store.update_open_local_work(&rec)?;
+        tx.commit()?;
         Ok(())
     }
 

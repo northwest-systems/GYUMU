@@ -17,9 +17,16 @@ pub struct TmuxBackend {
 
 impl TmuxBackend {
     pub fn new(socket_name: impl Into<String>) -> Self {
-        Self {
-            socket_name: socket_name.into(),
-        }
+        let socket_name = socket_name.into();
+        let valid = socket_name.strip_prefix("gyumu-").is_some_and(|digest| {
+            digest.len() == 32 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        let socket_name = if valid {
+            socket_name
+        } else {
+            format!("gyumu-{}", &crate::store::sha256_hex(&socket_name)[..32])
+        };
+        Self { socket_name }
     }
 
     pub fn socket_name(&self) -> &str {
@@ -58,6 +65,7 @@ impl TmuxBackend {
         Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
     }
 
+    #[allow(dead_code)]
     pub(crate) fn send_chat(&self, session_name: &str, pane_id: &str, message: &str) -> Result<()> {
         if !pane_id.strip_prefix('%').is_some_and(|number| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
@@ -108,8 +116,37 @@ impl TmuxBackend {
         Ok(())
     }
 
+    fn run_pane_command_from_stdin(&self, args: &[&str]) -> Result<()> {
+        // A respawn -e assignment applies to the pane and reaches tmux over stdin.
+        let command = args
+            .iter()
+            .map(|arg| tmux_command_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut child = self
+            .tmux_cmd()
+            .args(["source-file", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let write = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("tmux input pipe is missing"))
+            .and_then(|mut input| writeln!(input, "{command}"));
+        let status = child.wait()?;
+        if write.is_err() || !status.success() {
+            return Err(GyumuError::External {
+                tool: "tmux".into(),
+                message: "could not start AI pane with its environment".into(),
+            });
+        }
+        Ok(())
+    }
+
     fn has_session(&self, session_name: &str) -> Result<bool> {
-        let out = self.run_output(&["has-session", "-t", session_name])?;
+        let out = self.run_output(&["has-session", "-t", &format!("={session_name}")])?;
         Ok(out.status.success())
     }
 
@@ -118,7 +155,7 @@ impl TmuxBackend {
             "list-panes",
             "-s",
             "-t",
-            session_name,
+            &format!("={session_name}:"),
             "-F",
             "#{pane_id}\t#{window_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_dead_status}",
         ])?;
@@ -164,6 +201,9 @@ impl TmuxBackend {
     ) -> String {
         let mut prefix = String::new();
         for (k, v) in env {
+            if k == "GYUMU_LEASE_TOKEN" {
+                continue;
+            }
             prefix.push_str(&format!("export {}={}; ", k, shell_quote(v)));
         }
         let mut cmd_parts = vec![shell_quote(program)];
@@ -175,9 +215,11 @@ impl TmuxBackend {
 
     fn build_standalone_shell_line(spec: &ShellSpec) -> String {
         let mut prefix = String::new();
-        // Proposal 6: Explicitly unset AI lease token in user/standalone shells unless requested.
         prefix.push_str("unset GYUMU_LEASE_TOKEN; ");
         for (k, v) in &spec.env {
+            if k == "GYUMU_LEASE_TOKEN" {
+                continue;
+            }
             prefix.push_str(&format!("export {}={}; ", k, shell_quote(v)));
         }
         let shell_bin = spec
@@ -193,6 +235,20 @@ impl TmuxBackend {
         } else {
             format!("{prefix}exec {}", shell_quote(&shell_bin))
         }
+    }
+
+    pub(crate) fn rollback_ai_launch(
+        &self,
+        terminal: &TerminalHandle,
+        preserve_shell: bool,
+    ) -> Result<()> {
+        if !preserve_shell {
+            return self.close(terminal);
+        }
+        if let Some(pane) = self.find_window_pane(&terminal.session_name, "ai")? {
+            self.run_checked(&["kill-pane", "-t", &pane.pane_id])?;
+        }
+        Ok(())
     }
 
     pub fn kill_server(&self) -> Result<()> {
@@ -220,7 +276,7 @@ impl TmuxBackend {
                 cmd.push_str(&format!(" --sink {}", shell_quote(&sink)));
             }
         }
-        let _ = self.run_output(&["pipe-pane", "-O", "-t", pane_id, &cmd]);
+        let _ = self.run_output(&["pipe-pane", "-O", "-t", pane_id, &escape_tmux_format(&cmd)]);
     }
 }
 
@@ -285,77 +341,55 @@ impl TerminalBackend for TmuxBackend {
     }
 
     fn start_ai(&self, terminal: &TerminalHandle, spec: &LaunchSpec) -> Result<ProcessHandle> {
-        let cmdline = Self::build_shell_command_line(&spec.program, &spec.args, &spec.env);
-        let session_exists = self.has_session(&terminal.session_name)?;
-
-        let pane_info = if !session_exists {
-            // Set remain-on-exit atomically on creation so fast-exiting commands never vanish before capture.
-            self.run_checked(&[
-                "new-session",
-                "-d",
-                "-s",
-                &terminal.session_name,
-                "-n",
-                "ai",
-                "-c",
-                &spec.workdir,
-                "-P",
-                "-F",
-                "#{pane_id}\t#{pane_pid}",
-                "sh",
-                "-c",
-                &cmdline,
-                ";",
-                "set-window-option",
-                "-t",
-                &format!("{}:ai", terminal.session_name),
-                "remain-on-exit",
-                "on",
-            ])?
-        } else if let Some(existing_ai) = self.find_window_pane(&terminal.session_name, "ai")? {
-            self.run_checked(&[
-                "respawn-pane",
-                "-k",
-                "-t",
-                &existing_ai.pane_id,
-                "-c",
-                &spec.workdir,
-                "sh",
-                "-c",
-                &cmdline,
-            ])?;
-            self.run_checked(&[
-                "display-message",
-                "-p",
-                "-t",
-                &existing_ai.pane_id,
-                "#{pane_id}\t#{pane_pid}",
-            ])?
+        let cmdline = format!(
+            "{}{}",
+            shell_workdir(&spec.workdir),
+            Self::build_shell_command_line(&spec.program, &spec.args, &spec.env)
+        );
+        let target = format!("={}:=ai", terminal.session_name);
+        let pane_id = if let Some(pane) = self.find_window_pane(&terminal.session_name, "ai")? {
+            pane.pane_id
         } else {
-            self.run_checked(&[
-                "new-window",
-                "-d",
-                "-t",
-                &terminal.session_name,
+            let mut args = if self.has_session(&terminal.session_name)? {
+                vec!["new-window", "-d", "-t", &terminal.session_name]
+            } else {
+                vec!["new-session", "-d", "-s", &terminal.session_name]
+            };
+            args.extend([
                 "-n",
                 "ai",
-                "-c",
-                &spec.workdir,
                 "-P",
                 "-F",
-                "#{pane_id}\t#{pane_pid}",
+                "#{pane_id}",
                 "sh",
                 "-c",
-                &cmdline,
+                "exec sleep 30",
                 ";",
                 "set-window-option",
                 "-t",
-                &format!("{}:ai", terminal.session_name),
+                &target,
                 "remain-on-exit",
                 "on",
-            ])?
+            ]);
+            self.run_checked(&args)?
         };
-
+        let mut args = vec!["respawn-pane", "-k", "-t", pane_id.as_str()];
+        let lease_env = spec
+            .env
+            .get("GYUMU_LEASE_TOKEN")
+            .map(|token| format!("GYUMU_LEASE_TOKEN={token}"));
+        if let Some(value) = &lease_env {
+            args.extend(["-e", value]);
+        }
+        args.extend(["sh", "-c", &cmdline]);
+        self.run_pane_command_from_stdin(&args)?;
+        let pane_info = self.run_checked(&[
+            "display-message",
+            "-p",
+            "-t",
+            &pane_id,
+            "#{pane_id}\t#{pane_pid}",
+        ])?;
         let (pane_id, pid) = parse_pane_id_pid(&pane_info)?;
         self.enable_osc7501_bypass(&terminal.session_name, &pane_id);
         let identity = LocalEnvironment::capture_identity(pid, Some(pane_id.clone()));
@@ -382,7 +416,7 @@ impl TerminalBackend for TmuxBackend {
             }
         }
 
-        let cmdline = Self::build_standalone_shell_line(spec);
+        let cmdline = shell_workdir(&spec.workdir) + &Self::build_standalone_shell_line(spec);
         let session_exists = self.has_session(&terminal.session_name)?;
         let pane_info = if !session_exists {
             self.run_checked(&[
@@ -392,8 +426,6 @@ impl TerminalBackend for TmuxBackend {
                 &terminal.session_name,
                 "-n",
                 "shell",
-                "-c",
-                &spec.workdir,
                 "-P",
                 "-F",
                 "#{pane_id}\t#{pane_pid}",
@@ -407,8 +439,6 @@ impl TerminalBackend for TmuxBackend {
                 "-k",
                 "-t",
                 &dead_shell.pane_id,
-                "-c",
-                &spec.workdir,
                 "sh",
                 "-c",
                 &cmdline,
@@ -428,8 +458,6 @@ impl TerminalBackend for TmuxBackend {
                 &terminal.session_name,
                 "-n",
                 "shell",
-                "-c",
-                &spec.workdir,
                 "-P",
                 "-F",
                 "#{pane_id}\t#{pane_pid}",
@@ -463,7 +491,7 @@ impl TerminalBackend for TmuxBackend {
         terminal: &TerminalHandle,
         spec: &ShellSpec,
     ) -> Result<ProcessHandle> {
-        let cmdline = Self::build_standalone_shell_line(spec);
+        let cmdline = shell_workdir(&spec.workdir) + &Self::build_standalone_shell_line(spec);
         let session_exists = self.has_session(&terminal.session_name)?;
         let pane_info = if !session_exists {
             self.run_checked(&[
@@ -473,8 +501,6 @@ impl TerminalBackend for TmuxBackend {
                 &terminal.session_name,
                 "-n",
                 "shell",
-                "-c",
-                &spec.workdir,
                 "-P",
                 "-F",
                 "#{pane_id}\t#{pane_pid}",
@@ -648,7 +674,14 @@ impl TerminalBackend for TmuxBackend {
     }
 
     fn close(&self, terminal: &TerminalHandle) -> Result<()> {
-        let _ = self.run_output(&["kill-session", "-t", &terminal.session_name])?;
+        let target = format!("={}", terminal.session_name);
+        let output = self.run_output(&["kill-session", "-t", &target])?;
+        if !output.status.success() && self.has_session(&terminal.session_name)? {
+            return Err(GyumuError::External {
+                tool: "tmux".into(),
+                message: String::from_utf8_lossy(&output.stderr).trim().into(),
+            });
+        }
         Ok(())
     }
 }
@@ -673,6 +706,31 @@ fn parse_pane_id_pid(raw: &str) -> Result<(String, u32)> {
     Ok((pane_id, pid))
 }
 
+fn escape_tmux_format(value: &str) -> String {
+    value.replace('#', "##")
+}
+
+fn shell_workdir(workdir: &str) -> String {
+    format!("cd -- {} || exit; ", shell_quote(workdir))
+}
+
+fn tmux_command_quote(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '\\' | '"' | '$' => {
+                quoted.push('\\');
+                quoted.push(ch);
+            }
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            _ => quoted.push(ch),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_string();
@@ -683,4 +741,38 @@ pub fn shell_quote(s: &str) -> String {
         return s.to_string();
     }
     format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workdir_with_tmux_format_tokens_is_passed_as_literal_shell_data() {
+        let workdir = "/tmp/#{pane_id}/#(echo pwn)/it's a directory";
+        assert_eq!(
+            shell_workdir(workdir),
+            "cd -- '/tmp/#{pane_id}/#(echo pwn)/it'\"'\"'s a directory' || exit; "
+        );
+        assert_eq!(
+            escape_tmux_format(&shell_quote(workdir)),
+            "'/tmp/##{pane_id}/##(echo pwn)/it'\"'\"'s a directory'"
+        );
+        assert_eq!(
+            tmux_command_quote("a \"quoted\" \\ path\n$VALUE # literal"),
+            "\"a \\\"quoted\\\" \\\\ path\\n\\$VALUE # literal\""
+        );
+    }
+
+    #[test]
+    fn ai_command_omits_lease_from_shell_arguments() {
+        let env = BTreeMap::from([
+            ("GYUMU_LEASE_TOKEN".into(), "secret-value".into()),
+            ("GYUMU_GENERATION".into(), "1".into()),
+        ]);
+        assert_eq!(
+            TmuxBackend::build_shell_command_line("gyumu", &[], &env),
+            "export GYUMU_GENERATION=1; exec gyumu"
+        );
+    }
 }

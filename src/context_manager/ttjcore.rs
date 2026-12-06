@@ -45,6 +45,7 @@ pub(super) fn normalize_settings(settings: &mut ContextManagerSettings) {
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn remove_legacy_field(table: &mut toml::Table, key: &str) {
     if matches!(key, "home" | "profile" | "project")
         && let Some(previous) = table.get_mut("ttj").and_then(toml::Value::as_table_mut)

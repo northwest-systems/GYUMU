@@ -18,6 +18,10 @@ context_rebirth_ratio = 0.70
 
 [policy]
 allow_split = true
+allow_auto_split = true
+allow_inline_shell = false
+allow_subagents = false
+allow_shell_launch = false
 allow_rebirth = true
 allow_memory_candidates = true
 allow_automatic_memory_promotion = false

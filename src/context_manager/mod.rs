@@ -250,6 +250,7 @@ pub struct ContextManagerSettings {
 }
 
 impl ContextManagerSettings {
+    #[allow(dead_code)]
     pub(crate) fn remove_legacy_field(table: &mut toml::Table, key: &str) {
         ttjcore::remove_legacy_field(table, key);
     }

@@ -52,9 +52,8 @@ const GYUMU_RULES_BRIEF: &str = "\
 - 作業コンテキスト設定: `gyumu slots context set --file <work.json>`
 - 進捗保存: `gyumu slots context retain --file <checkpoint.json>`
 - 会話の整理と世代交代: `gyumu slots context discard --reason \"...\"` / `gyumu rebirth --spec <rebirth.json>`
-- 独立セッションへ分岐: `gyumu split --spec <split.json>`
 - チケット範囲の結果収束: `gyumu slots context collect --scope <scope> --json`
-- 独立 Shell セッション(タイムアウト回避): `gyumu shell start --cmd \"...\"` / `gyumu shell peek <id>` / `gyumu shell send <id> \"...\"` / `gyumu shell wait <id>`
+- 独立 Shell セッションの操作: `gyumu shell peek <id>` / `gyumu shell send <id> \"...\"` / `gyumu shell wait <id>`
 - 他セッション観測・会話: `gyumu ps --json` / `gyumu peek <id>` / `gyumu msg send --to <id> --body \"...\"` / `gyumu msg list --json`
 - 完了・停止: `gyumu slots context finish --evidence <evidence.json>` / `gyumu slots context block --reason-file <reason.md>`";
 
@@ -136,6 +135,26 @@ impl ContextBuilder {
         mandatory.push_str("\n\n## GYUMU Operation Rules\n\n");
         mandatory.push_str(GYUMU_RULES_BRIEF);
         mandatory.push('\n');
+        let policy = &req.profile.config.policy;
+        for (operation, allowed) in [
+            ("インラインシェル", policy.allow_inline_shell),
+            ("プロバイダー純正サブエージェント", policy.allow_subagents),
+            (
+                "独立 Shell セッションの起動 (`gyumu shell start`)",
+                policy.allow_shell_launch,
+            ),
+            (
+                "独立 LLM セッションへの自動分岐 (`gyumu split`)",
+                policy.allow_split && policy.allow_auto_split,
+            ),
+        ] {
+            let rule = if allowed {
+                "許可されています"
+            } else {
+                "原則禁止です"
+            };
+            mandatory.push_str(&format!("- {operation}は{rule}。\n"));
+        }
 
         if let Some(prompt) = req
             .initial_prompt
@@ -337,6 +356,11 @@ mod tests {
         assert_eq!(config.tagline, None);
         let empty: ProfileConfig = toml::from_str("name = \"empty-model\"\nmodel = \"\"").unwrap();
         assert_eq!(empty.model, None);
+        assert!(!empty.policy.allow_inline_shell);
+        assert!(!empty.policy.allow_subagents);
+        assert!(!empty.policy.allow_shell_launch);
+        config.policy.allow_shell_launch = true;
+        config.policy.allow_auto_split = false;
         config.model = Some("test-model".into());
         config.external_tools = vec!["git".into()];
         let profile = store
@@ -384,6 +408,10 @@ mod tests {
             "Start the review.",
             "`review`",
             "`git`",
+            "インラインシェルは原則禁止です。",
+            "プロバイダー純正サブエージェントは原則禁止です。",
+            "(`gyumu shell start`)は許可されています。",
+            "(`gyumu split`)は原則禁止です。",
         ] {
             assert!(pack.rendered_markdown.contains(text), "{text}");
         }
