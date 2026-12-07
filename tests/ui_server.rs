@@ -14,7 +14,164 @@ use tungstenite::{Message, WebSocket, protocol::Role};
 
 const LEASE: &str = "fixture-lease-7be342f0";
 const CONNECTION_TOKEN: &str = "fixture-connection-a97aa0";
-const UI_VERSION: &str = "0.1.1";
+const UI_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "linux", target_os = "windows")
+))]
+#[test]
+fn update_check_requires_authentication_and_leaves_workspace_responsive() {
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let suffix = if cfg!(windows) {
+        "windows-x86_64.zip"
+    } else {
+        "linux-x86_64.tar.gz"
+    };
+    let asset = format!("gyumu-v99.0.0-{suffix}");
+    let release_url = "https://github.com/northwest-systems/GYUMU/releases/tag/v99.0.0";
+    let release = json!({
+        "tag_name": "v99.0.0",
+        "html_url": release_url,
+        "published_at": "2026-12-07T00:00:00Z",
+        "assets": [{"name": asset, "browser_download_url": format!("{base}/archive")}],
+    })
+    .to_string();
+    let path = std::env::var_os("PATH").unwrap();
+    let server = Server::start_with_env(
+        false,
+        Some(&path),
+        &[
+            ("GYUMU_UPDATE_API_BASE", &base),
+            ("GYUMU_UPDATE_REPO", "northwest-systems/GYUMU"),
+            ("GITHUB_TOKEN", ""),
+            ("GH_TOKEN", ""),
+        ],
+    );
+    let (status, _, _) = server.raw_exchange(&format!(
+        "GET /api/update/check HTTP/1.1\r\nHost: {}\r\n\r\n",
+        server.authority
+    ));
+    assert_eq!(status, 401);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    let (requested, received) = mpsc::channel();
+    let (release_ready, resume) = mpsc::channel();
+    let mock = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        for (index, (status, body)) in [
+            ("200 OK", release.as_str()),
+            ("200 OK", release.as_str()),
+            ("404 Not Found", "fixture private diagnostic"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("waiting for release request: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = BufReader::new(&mut stream);
+            let mut line = String::new();
+            request.read_line(&mut line).unwrap();
+            assert_eq!(
+                line,
+                "GET /repos/northwest-systems/GYUMU/releases/latest HTTP/1.1\r\n"
+            );
+            loop {
+                line.clear();
+                assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            if index == 0 {
+                requested.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let result = thread::scope(|scope| {
+        let check = scope.spawn(|| server.ok("GET", "/api/update/check", None));
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        server.ok("GET", "/api/workspace", None);
+        release_ready.send(()).unwrap();
+        check.join().unwrap()
+    });
+    assert_eq!(
+        result,
+        json!({
+            "current_version": env!("CARGO_PKG_VERSION"),
+            "latest_version": "99.0.0",
+            "latest_tag": "v99.0.0",
+            "repo": "northwest-systems/GYUMU",
+            "update_available": true,
+            "release_url": release_url,
+            "published_at": "2026-12-07T00:00:00Z",
+            "asset_name": asset,
+            "asset_available": true,
+        })
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_gyumu"))
+        .current_dir(tempfile::tempdir().unwrap().path())
+        .args([
+            "update",
+            "--check",
+            "--json",
+            "--repo",
+            "northwest-systems/GYUMU",
+        ])
+        .env("GYUMU_UPDATE_API_BASE", base)
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GH_TOKEN")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        result
+    );
+
+    let (status, failure) = server.call("GET", "/api/update/check", None);
+    assert_eq!(status, 502);
+    assert_eq!(
+        failure,
+        json!({"error": "GYUMU could not check for updates."})
+    );
+    mock.join().unwrap();
+}
 
 #[test]
 fn workspace_library_equipment_composes_saved_persona_documents() {
@@ -1137,6 +1294,14 @@ impl Server {
     }
 
     fn start_inner(enable_tmux: bool, provider_path: Option<&std::ffi::OsStr>) -> Self {
+        Self::start_with_env(enable_tmux, provider_path, &[])
+    }
+
+    fn start_with_env(
+        enable_tmux: bool,
+        provider_path: Option<&std::ffi::OsStr>,
+        env: &[(&str, &str)],
+    ) -> Self {
         let project_id = if enable_tmux {
             uuid::Uuid::new_v4().simple().to_string()[..16].to_owned()
         } else {
@@ -1173,6 +1338,7 @@ impl Server {
             .arg("--data-dir")
             .arg(&data)
             .env("GYUMU_LEASE_TOKEN", LEASE)
+            .envs(env.iter().copied())
             .stdout(Stdio::piped());
         if !enable_tmux {
             command.env("PATH", provider_path.unwrap_or_default());

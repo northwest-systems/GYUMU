@@ -36,6 +36,24 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Check for and install GYUMU updates from GitHub Releases
+    Update {
+        /// Check for updates without downloading or installing
+        #[arg(long)]
+        check: bool,
+        /// Target release version or tag (e.g. 0.1.2 or v0.1.2)
+        #[arg(long)]
+        version: Option<String>,
+        /// Override GitHub repository (owner/name)
+        #[arg(long)]
+        repo: Option<String>,
+        /// Reinstall even when already on the target version
+        #[arg(long)]
+        force: bool,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// View and edit settings in a local browser
     Ui {
         #[arg(long, default_value = "127.0.0.1")]
@@ -553,6 +571,56 @@ pub fn run() -> Result<()> {
         return crate::terminal::osc7501::run_relay(&socket, &session, wrap_dcs, sink.as_deref());
     }
 
+    if let Commands::Update {
+        check,
+        version,
+        repo,
+        force,
+        json,
+    } = &cli.command
+    {
+        let repo = repo.as_deref();
+        let version = version.as_deref();
+        if *check {
+            let result = crate::update::check_for_update(repo, version)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("Current version: {}", result.current_version);
+                println!("Release version: {}", result.latest_version);
+                if result.update_available {
+                    println!("An update is available.");
+                } else {
+                    println!("GYUMU is up to date.");
+                }
+                if !result.asset_available {
+                    println!(
+                        "Release asset {} is unavailable. See {}",
+                        result.asset_name, result.release_url
+                    );
+                }
+            }
+        } else {
+            let result = crate::update::perform_update(repo, version, *force)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("Current version: {}", result.current_version);
+                println!("Release version: {}", result.target_version);
+                if let Some(sha256) = result.sha256 {
+                    println!("SHA-256 verified: {sha256}");
+                    println!("Updated {}", result.installed_path.display());
+                } else {
+                    println!("GYUMU is up to date.");
+                }
+                for warning in result.warnings {
+                    eprintln!("Warning: {warning}");
+                }
+            }
+        }
+        return Ok(());
+    }
+
     let project_root = cli
         .project
         .or_else(|| std::env::var("GYUMU_PROJECT_ROOT").ok().map(PathBuf::from))
@@ -598,7 +666,10 @@ pub fn run() -> Result<()> {
     let rt = GyumuRuntime::open(&project_root, data_dir)?;
 
     match cli.command {
-        Commands::Init { .. } | Commands::Ui { .. } | Commands::Reply { .. } => unreachable!(),
+        Commands::Init { .. }
+        | Commands::Ui { .. }
+        | Commands::Reply { .. }
+        | Commands::Update { .. } => unreachable!(),
         Commands::Doctor { json: as_json } => {
             let report = rt.doctor()?;
             if as_json {

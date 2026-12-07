@@ -130,6 +130,7 @@ svg { display: block; }
 .sidebar-versions, .guide-versions { font: 12px/16px var(--mono); color: var(--muted); }
 .sidebar-versions { flex: none; width: 15ch; height: 32px; margin-inline: 8px; white-space: nowrap; }
 .sidebar-versions span { display: block; }
+.sidebar-versions:has(span:nth-child(3)) { height: 48px; }
 .summary .meter-line + .gauge + .meter-line { margin-top: 12px; }
 main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .page-title { padding-inline: 24px; }
@@ -575,6 +576,8 @@ dialog#secretary-panel[open] {
 <script nonce="GYUMU_NONCE">
 "use strict";
 let versions = {};
+let updateStatus = null;
+let updateChecking = false;
 const slimeStateFiles = { IDLE: "idle", ASK: "ask", RUNNING: "running", STOP: "stop" };
 const sprites = {
   base: ["素体", "/assets/icons/base"],
@@ -2106,9 +2109,25 @@ function renderChrome() {
 }
 
 function renderVersions() {
-  document.querySelector("#sidebar-versions").innerHTML = `<span>GYUMU ${escape(versions.gyumu ?? "—")}</span><span>GYUMU-UI ${escape(versions.ui ?? "—")}</span>`;
+  document.querySelector("#sidebar-versions").innerHTML = `<span>GYUMU ${escape(versions.gyumu ?? "—")}</span><span>GYUMU-UI ${escape(versions.ui ?? "—")}</span>${updateStatus?.update_available ? `<span>UPDATE ${escape(updateStatus.latest_tag)}</span>` : ""}`;
+  renderGuideVersions();
+}
+
+function renderGuideVersions() {
   const guide = screen.querySelector("[data-versions]");
   if (guide) guide.textContent = "CLI 本体 GYUMU " + (versions.gyumu ?? "—") + " / GUI ラッパー GYUMU-UI " + (versions.ui ?? "—");
+  const button = screen.querySelector('[data-action="check-update"]');
+  if (button) button.setAttribute("aria-disabled", String(updateChecking));
+  const status = screen.querySelector("[data-update-status]");
+  if (status) {
+    if (updateChecking) status.textContent = "確認中…";
+    else if (updateStatus?.failed) status.textContent = "確認に失敗しました";
+    else if (updateStatus?.update_available) {
+      const command = document.createElement("code");
+      command.textContent = "gyumu update";
+      status.replaceChildren(`新しいバージョン ${updateStatus.latest_tag} が利用可能です（`, command, " で更新できます）");
+    } else status.textContent = updateStatus ? `最新です (${updateStatus.latest_tag})` : "";
+  }
 }
 
 function updateNotifications() {
@@ -2149,6 +2168,7 @@ function render(preferredFocus, preserve = false) {
   screen.innerHTML = (state.loaded ? { home: homeScreen, agents: agentsScreen, party: partyScreen, library: libraryScreen, guide: guideScreen }[state.tab]()
     : `<p class="empty">ワークスペースを取得しています。 ${action("retry-workspace", "再取得")}</p>`) +
     (state.loaded && state.tab === "party" ? "" : connectionStatus());
+  renderGuideVersions();
   mountTerminal(screen, previousTerminal);
   applyLayoutValues(screen);
   resizeChatComposer(screen.querySelector("#chat-input"));
@@ -2877,7 +2897,11 @@ function guideScreen() {
           "常駐する秘書からチーム全体を確認し、ボディへ介入依頼を届ける", ["質問", "依頼"])}</figure>
         <p>右下から開き、保留中のボディや止まっているチームを確認できます。依頼先のボディ名を添えると、そのボディのチャットに依頼が届きます。</p>
       </section>
-      <footer class="guide-versions" data-versions>CLI 本体 GYUMU ${escape(versions.gyumu ?? "—")} / GUI ラッパー GYUMU-UI ${escape(versions.ui ?? "—")}</footer>
+      <footer class="guide-versions">
+        <span data-versions>CLI 本体 GYUMU ${escape(versions.gyumu ?? "—")} / GUI ラッパー GYUMU-UI ${escape(versions.ui ?? "—")}</span>
+        <button type="button" data-action="check-update">更新を確認</button>
+        <span data-update-status role="status"></span>
+      </footer>
     </div>`;
 }
 
@@ -3517,6 +3541,19 @@ function enterTeam(teamId, id, view = "chat") {
 }
 
 const handlers = {
+  "check-update": async () => {
+    if (updateChecking) return;
+    updateChecking = true;
+    renderVersions();
+    try {
+      updateStatus = await request("/api/update/check");
+    } catch {
+      updateStatus = { failed: true };
+    } finally {
+      updateChecking = false;
+      renderVersions();
+    }
+  },
   "toggle-enter-mode": toggleChatEnterMode,
   "motion": () => {
     state.reducedMotion = !state.reducedMotion;
