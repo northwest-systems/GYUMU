@@ -1,11 +1,97 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::core::error::Result;
 use crate::core::model::ProcessIdentity;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalInstructionFile {
+    pub path: PathBuf,
+    pub filename: String,
+    pub provider_hint: String,
+    pub scope: String,
+    pub size_bytes: u64,
+}
+
+pub fn detect_external_instructions(workdir: &Path) -> Vec<ExternalInstructionFile> {
+    external_instructions(workdir, dirs::home_dir().as_deref())
+}
+
+fn external_instructions(workdir: &Path, home: Option<&Path>) -> Vec<ExternalInstructionFile> {
+    use std::collections::HashSet;
+
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |dir: &Path, relative: &str, provider: &str, scope: &str| {
+        let path = dir.join(relative);
+        if let Ok(resolved) = path.canonicalize()
+            && let Ok(metadata) = resolved.metadata()
+            && metadata.is_file()
+            && seen.insert(resolved)
+        {
+            files.push(ExternalInstructionFile {
+                filename: relative.rsplit('/').next().unwrap_or(relative).into(),
+                path,
+                provider_hint: provider.into(),
+                scope: scope.into(),
+                size_bytes: metadata.len(),
+            });
+        }
+    };
+    if let Ok(workdir) = workdir.canonicalize() {
+        for (depth, dir) in workdir.ancestors().take(64).enumerate() {
+            let scope = if depth == 0 { "workspace" } else { "ancestor" };
+            for (name, provider) in [
+                ("AGENTS.md", "codex"),
+                ("AGENTS.override.md", "codex"),
+                ("CLAUDE.md", "claude"),
+                ("GEMINI.md", "agy"),
+            ] {
+                add(dir, name, provider, scope);
+            }
+        }
+    }
+    if let Some(home) = home {
+        for (path, provider) in [
+            (".codex/AGENTS.md", "codex"),
+            (".codex/AGENTS.override.md", "codex"),
+            (".claude/CLAUDE.md", "claude"),
+            (".gemini/GEMINI.md", "agy"),
+            (".gemini/antigravity-cli/GEMINI.md", "agy"),
+        ] {
+            add(home, path, provider, "global");
+        }
+    }
+    files
+}
+
+#[cfg(test)]
+#[test]
+fn detects_workspace_ancestor_and_global_instructions() {
+    let fixture = tempfile::tempdir().unwrap();
+    let workspace = fixture.path().join("project/team");
+    let home = fixture.path().join("home");
+    for path in [&workspace, &home.join(".gemini/antigravity-cli")] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(workspace.join("AGENTS.md"), "team").unwrap();
+    fs::write(workspace.parent().unwrap().join("CLAUDE.md"), "parent").unwrap();
+    fs::write(home.join(".gemini/antigravity-cli/GEMINI.md"), "global").unwrap();
+    let files = external_instructions(&workspace, Some(&home));
+    for (name, scope, provider, size) in [
+        ("AGENTS.md", "workspace", "codex", 4),
+        ("CLAUDE.md", "ancestor", "claude", 6),
+        ("GEMINI.md", "global", "agy", 6),
+    ] {
+        assert!(files.iter().any(|file| file.filename == name
+            && file.scope == scope
+            && file.provider_hint == provider
+            && file.size_bytes == size));
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvironmentRequest {

@@ -18,6 +18,57 @@ test("embedded JavaScript parses under the page's nonce", () => {
   assert.doesNotMatch(page, /<[a-z][^>]*\sstyle\s*=\s*["']/i);
 });
 
+const markdownSource = script.slice(script.indexOf("function markdownEscape"), script.indexOf("const workbench ="));
+const { renderMarkdown, renderMermaidSvg } = runInNewContext(
+  markdownSource + "\n({ renderMarkdown, renderMermaidSvg });");
+
+test("Markdown escapes HTML and unsafe links and renders GFM blocks", () => {
+  const output = renderMarkdown([
+    "# Workbench", "", "<script>alert(1)</script>",
+    "[bad](javascript:alert(1)) [encoded](java&#x73;cript:alert(1)) [bad](JaVaScRiPt:evil)",
+    "[ok](https://example.test/index) [local](notes.md#part)", "",
+    "**bold** *italic* ~~draw~~ `code`", "", "> quoted", "",
+    "- [x] ready", "- [ ] pending", "", "1. first", "", "---", "",
+    "| Name | State |", "| --- | :---: |", "| file | ready |", "",
+    "```html", "<img src=x onerror=alert(1)>", "```"
+  ].join("\n"));
+  assert.match(output, /<h1>Workbench<\/h1>/);
+  assert.match(output, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(output, /<script|<img|href="javascript:|href="java&/i);
+  assert.match(output, /href="https:\/\/example\.test\/index"/);
+  assert.match(output, /href="notes\.md#part"/);
+  assert.match(output, /<strong>bold<\/strong> <em>italic<\/em> <del>draw<\/del> <code>code<\/code>/);
+  assert.match(output, /<blockquote><p>quoted<\/p><\/blockquote>/);
+  assert.match(output, /<input type="checkbox" disabled checked> ready/);
+  assert.match(output, /<input type="checkbox" disabled> pending/);
+  assert.match(output, /<ol start="1"><li>first<\/li><\/ol>/);
+  assert.match(output, /<hr>/);
+  assert.match(output, /<table><thead><tr><th class="md-left">Name<\/th>/);
+  assert.match(output, /<pre><code>&lt;img /);
+});
+
+test("Mermaid renders supported diagrams offline and escapes markup in labels", () => {
+  const cases = [
+    ["flowchart LR\nsubgraph box[Pipeline]\nA[Start] -->|yes| B(Next)\nB -- step --> C{Choose}\nC -.-> D((End))\nend\nD ==> A\nA --- C", "Pipeline", /<polygon /],
+    ["sequenceDiagram\nactor User\nparticipant API as Service\nUser->>API: <img src=x>\nAPI-->>User: OK\nNote over User,API: Request complete\nAPI->User: done\nUser-->API: bye", "Request complete", /stroke-dasharray=/],
+    ["stateDiagram-v2\n[*] --> Idle\nstate \"On duty\" as Active\nIdle --> Active: start\nActive --> [*]", "On duty", /<circle /],
+    ['pie title Usage\n"Used" : 25\n"Free" : 75', "Free 75%", / A88,88 /],
+  ];
+  for (const [source, label, shape] of cases) {
+    const output = renderMarkdown("```mermaid\n" + source + "\n```");
+    assert.match(output, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+"/, source);
+    assert.match(output, /<\/g><\/svg>/);
+    assert.ok(output.includes(label), label);
+    assert.match(output, shape);
+    assert.doesNotMatch(output, /<img|<script|\sstyle\s*=|\b(?:NaN|Infinity)\b/i);
+  }
+  for (const direction of ["TD", "TB", "LR", "RL", "BT"]) {
+    assert.match(renderMermaidSvg(`graph ${direction}; A-->B`), /<svg/, direction);
+  }
+  const fallback = renderMermaidSvg("gantt\n<script>alert(1)</script>");
+  assert.match(fallback, /<pre><code>gantt\n&lt;script&gt;/);
+});
+
 test("workspace statuses share four sprite states and preserve legacy running", () => {
   const declarations = ["slimeStateFiles", "disconnectStatuses"].map(name =>
     script.match(new RegExp("const " + name + " = .*;"))[0]).join("\n");

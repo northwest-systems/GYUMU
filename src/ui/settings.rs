@@ -637,7 +637,7 @@ fn edit_text(method: &str, path: &Path, default: &str, body: Value) -> Result<Va
     Ok(json!({}))
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or_else(invalid)?;
     fs::create_dir_all(parent)?;
     let temporary = parent.join(format!(".gyumu-ui-{}.tmp", Uuid::new_v4()));

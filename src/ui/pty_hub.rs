@@ -119,6 +119,7 @@ pub(super) struct PortablePtyHub {
     tmux: Option<PtyTmux>,
     tmux_targets: Mutex<HashSet<String>>,
     shells: Vec<Shell>,
+    pub(super) usage: Arc<super::usage::UsageHub>,
 }
 
 impl PortablePtyHub {
@@ -136,6 +137,7 @@ impl PortablePtyHub {
             settings,
             hub: Mutex::new(Weak::new()),
             sessions: Mutex::new(HashMap::new()),
+            usage: Arc::default(),
         }
     }
 
@@ -285,7 +287,16 @@ impl PortablePtyHub {
         }
         let stopped: Vec<_> = sessions
             .keys()
-            .filter(|target| !live_ids.contains(*target))
+            .filter(|target| {
+                let marker = if target.starts_with("editor:") {
+                    target
+                        .rsplit_once(':')
+                        .map_or(target.as_str(), |(marker, _)| marker)
+                } else {
+                    target.as_str()
+                };
+                !live_ids.contains(marker)
+            })
             .cloned()
             .collect();
         Ok(stopped
@@ -326,6 +337,48 @@ impl PortablePtyHub {
         }
     }
 
+    pub(super) fn start_editor(
+        &self,
+        team: &str,
+        workdir: PathBuf,
+        file: PathBuf,
+    ) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let program = super::lsp::micro()
+            .ok_or_else(|| GyumuError::Unsupported("micro is unavailable".into()))?;
+        let target = format!(
+            "editor:{team}:{}",
+            hex::encode(Sha256::digest(file.as_os_str().as_encoded_bytes(),))
+        );
+        let previous = {
+            let mut sessions = self.sessions.lock().unwrap();
+            if super::shutdown::Shutdown.requested() {
+                return Err(GyumuError::Unsupported("Server is stopping".into()));
+            }
+            if sessions
+                .get(&target)
+                .is_some_and(|session| session.alive.load(Ordering::Acquire))
+            {
+                return Ok(target);
+            }
+            let spec = PtyLaunchSpec {
+                workdir,
+                command: PtyCommand::Program {
+                    program: program.to_string_lossy().into_owned(),
+                    args: vec![strip_windows_verbatim(&file).to_string_lossy().into_owned()],
+                },
+                shell: None,
+                env: BTreeMap::new(),
+            };
+            let session = self.spawn_session(&target, spec)?;
+            sessions.insert(target.clone(), session)
+        };
+        if let Some(previous) = previous {
+            previous.join();
+        }
+        Ok(target)
+    }
+
     fn spawn_session(&self, target: &str, spec: PtyLaunchSpec) -> Result<LivePtySession> {
         let pty_error = |err: &dyn std::fmt::Display| std::io::Error::other(err.to_string());
         let pair = native_pty_system()
@@ -350,11 +403,17 @@ impl PortablePtyHub {
                     "Shell '{shell_id}' is unavailable on this host."
                 ))
             })?;
-        let tmux = self.tmux.as_ref().filter(|_| shell.persistent_tmux);
+        let editor = target.starts_with("editor:");
+        let tmux = self
+            .tmux
+            .as_ref()
+            .filter(|_| shell.persistent_tmux && !editor);
         let (mut cmd, gate) = if let Some(tmux) = tmux {
             let (command, gate) = tmux.setup_attach(target, &spec, posix_launch(&spec, shell))?;
             self.tmux_targets.lock().unwrap().insert(target.into());
             (command, gate)
+        } else if editor && let PtyCommand::Program { program, args } = &spec.command {
+            (build_program_command(program, args)?, None)
         } else {
             (native_launch(&spec, shell)?, None)
         };
@@ -434,9 +493,12 @@ impl PortablePtyHub {
         let settings = Arc::clone(&self.settings);
         let reader_settings = Arc::clone(&settings);
         let reader_accept_events = Arc::clone(&accept_events);
+        let reader_usage = Arc::clone(&self.usage);
+        let provider = spec.env.get("GYUMU_PROVIDER").cloned();
         let reader_thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
             let mut terminal = TerminalOutput::new(std::env::var("GYUMU_LEASE_TOKEN").ok());
+            let mut quota = super::usage::PtyObserver::default();
             #[cfg(unix)]
             let mut remaining_after_exit = RING_LIMIT;
             loop {
@@ -444,6 +506,9 @@ impl PortablePtyHub {
                     Ok(0) => break,
                     Ok(count) => {
                         let (text, mut sequences) = terminal.feed(&buf[..count]);
+                        if let Some(provider) = &provider {
+                            quota.feed(&reader_usage, provider, &text);
+                        }
                         // ConPTY may emit VT initialization before the program emits text or OSC.
                         // Mark readiness before recording OSC, which can need the Settings lock.
                         if terminal.has_text || !sequences.is_empty() {
@@ -533,6 +598,9 @@ impl PortablePtyHub {
                 }
             }
             let text = terminal.finish();
+            if let Some(provider) = &provider {
+                quota.feed(&reader_usage, provider, &text);
+            }
             publish_output(&reader_output, &reader_hub, &reader_target, text);
         });
 
@@ -810,9 +878,16 @@ fn cmd_program(
 }
 
 #[cfg(windows)]
-fn npm_shim_entry(wrapper: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn npm_shim_entry(wrapper: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
     // A standard npm shim invokes node with one package entry point and forwards %*.
     // Resolve that entry directly to avoid cmd's smaller command-line limit.
+    if !wrapper
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        return None;
+    }
     let text = std::fs::read_to_string(wrapper).ok()?;
     let entry = text.lines().find_map(|line| {
         let target = line

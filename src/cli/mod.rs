@@ -707,6 +707,19 @@ pub fn run() -> Result<()> {
                 );
                 println!("Context backend: {}", report.context_backend);
                 println!(
+                    "External instructions ({}):",
+                    report.external_instructions.len()
+                );
+                for file in &report.external_instructions {
+                    println!(
+                        "  - {} / {}: {} ({} bytes)",
+                        file.scope,
+                        file.provider_hint,
+                        file.path.display(),
+                        file.size_bytes
+                    );
+                }
+                println!(
                     "Terminal: {} available={} version={} osc7501_passthrough={} osc7577_passthrough={}",
                     report.terminal.backend,
                     report.terminal.available,

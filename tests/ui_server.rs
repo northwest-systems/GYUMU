@@ -16,6 +16,393 @@ const LEASE: &str = "fixture-lease-7be342f0";
 const CONNECTION_TOKEN: &str = "fixture-connection-a97aa0";
 const UI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[test]
+fn workbench_files_use_the_team_root_and_require_authentication() {
+    let telemetry = tempfile::tempdir().unwrap();
+    fs::write(
+        telemetry.path().join("session.jsonl"),
+        json!({
+            "type":"event_msg", "payload":{"type":"token_count",
+                "rate_limits":{"primary":{"used_percent":31},"secondary":{"used_percent":55}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let server = Server::start_with_env(
+        false,
+        None,
+        &[(
+            "GYUMU_CODEX_SESSIONS_DIR",
+            telemetry.path().to_str().unwrap(),
+        )],
+    );
+    let root = server.project.join("workbench");
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("target")).unwrap();
+    fs::write(root.join("AGENTS.md"), "workspace instructions").unwrap();
+    fs::write(server.project.join("CLAUDE.md"), "project instructions").unwrap();
+    fs::write(
+        root.join("index.html"),
+        "<script src='assets/main.js'></script>",
+    )
+    .unwrap();
+    fs::write(
+        root.join("assets/main.js"),
+        "globalThis.previewLoaded = true;",
+    )
+    .unwrap();
+    fs::write(root.join("target/cache.txt"), "cache").unwrap();
+    fs::write(root.join("binary.txt"), [0, 255]).unwrap();
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({
+            "name": "Workbench", "workdir": "workbench",
+        })),
+    );
+    let id = team["id"].as_str().unwrap();
+    let list_path = format!("/api/files?team_id={id}");
+    let read_path = format!("/api/files/read?team_id={id}&path=");
+    let preview_path = format!("/api/preview/{id}/index.html");
+    for (method, path) in [
+        ("GET", list_path.as_str()),
+        ("GET", read_path.as_str()),
+        ("GET", preview_path.as_str()),
+        ("GET", "/api/instructions"),
+        ("GET", "/api/usage"),
+        ("GET", "/api/lsp/status"),
+        ("PUT", "/api/files/write"),
+    ] {
+        assert_eq!(
+            server
+                .raw_exchange(&format!(
+                    "{method} {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\n\r\n",
+                    server.authority, server.origin,
+                ))
+                .0,
+            401,
+            "{path}"
+        );
+    }
+    let list = server.ok("GET", &list_path, None);
+    let entries = list["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["name"], "assets");
+    assert_eq!(entries[1]["name"], "AGENTS.md");
+    assert!(!entries.iter().any(|entry| entry["name"] == "target"));
+    assert_eq!(
+        server.ok("GET", &format!("{list_path}&dir=target"), None)["entries"][0]["name"],
+        "cache.txt"
+    );
+    assert_eq!(
+        server.ok("GET", &format!("{read_path}binary.txt"), None)["binary"],
+        true
+    );
+    let content = "日本語\n";
+    let write = |path: &str, content: &str| {
+        server.call(
+            "PUT",
+            "/api/files/write",
+            Some(json!({"team_id":id,"path":path,"content":content})),
+        )
+    };
+    assert_eq!(write("notes.md", content).1["size"], content.len());
+    let read = server.ok("GET", &format!("{read_path}notes.md"), None);
+    assert_eq!(read["language"], "markdown");
+    assert_eq!(read["content"], content);
+    assert_eq!(write("notes.md", "replacement").0, 200);
+    assert_eq!(
+        fs::read_to_string(root.join("notes.md")).unwrap(),
+        "replacement"
+    );
+    let max = "x".repeat(1024 * 1024);
+    assert_eq!(write("max.txt", &max).0, 200);
+    assert_eq!(write("too-big.txt", &(max + "x")).0, 409);
+    for path in [
+        "%2e%2e%2fCLAUDE.md",
+        "assets%5c..%5cindex.html",
+        "%2findex.html",
+        "C%3aindex.html",
+        "x%00",
+    ] {
+        assert_eq!(
+            server.call("GET", &format!("{read_path}{path}"), None).0,
+            400
+        );
+    }
+    assert_eq!(write("../CLAUDE.md", "changed").0, 400);
+    assert_eq!(
+        server.call("GET", "/api/files?team_id=missing", None).0,
+        404
+    );
+    let instructions = server.ok("GET", &format!("/api/instructions?team_id={id}"), None);
+    let files = instructions["external_instructions"].as_array().unwrap();
+    assert!(
+        files
+            .iter()
+            .any(|file| file["filename"] == "AGENTS.md" && file["scope"] == "workspace")
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file["filename"] == "CLAUDE.md" && file["scope"] == "ancestor")
+    );
+    let usage = server.ok("GET", "/api/usage", None);
+    assert!(
+        usage["provider_limits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|limit| limit["provider"] == "codex"
+                && limit["window"] == "weekly"
+                && limit["remaining_percent"] == 45.0
+                && limit["source"] == "session")
+    );
+    assert!(usage["context_budgets"].as_array().is_some());
+
+    let doctor = |json: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gyumu"));
+        cmd.arg("doctor")
+            .arg("--project")
+            .arg(&server.project)
+            .arg("--data-dir")
+            .arg(&server.data);
+        if json {
+            cmd.arg("--json");
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(doctor(false).contains("CLAUDE.md"));
+    let report: Value = serde_json::from_str(&doctor(true)).unwrap();
+    assert!(
+        report["external_instructions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["filename"] == "CLAUDE.md" && file["scope"] == "workspace")
+    );
+
+    let auth_get = |path| {
+        server.raw_exchange(&format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nX-Gyumu-Token: {}\r\n\r\n",
+            server.authority, server.token
+        ))
+    };
+    let (_, page_headers, _) = auth_get("/");
+    assert!(page_headers.contains("frame-src 'self' http://127.0.0.1:* http://localhost:*"));
+    assert!(page_headers.contains("frame-ancestors 'none'"));
+    let (status, headers, body) = auth_get(&preview_path);
+    assert_eq!(status, 200);
+    assert!(headers.contains("Content-Type: text/html; charset=utf-8"));
+    assert!(headers.contains("X-Content-Type-Options: nosniff"));
+    assert!(headers.contains("Cache-Control: no-store"));
+    assert!(headers.contains("sandbox allow-scripts allow-forms;"));
+    assert!(body.contains("assets/main.js"));
+    let base = list["preview_base"].as_str().unwrap();
+    let sandbox_get = |path: &str| {
+        server.raw_exchange(&format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nOrigin: null\r\n\r\n",
+            server.authority
+        ))
+    };
+    let (status, headers, body) = sandbox_get(&format!("{base}assets/main.js"));
+    assert_eq!(status, 200);
+    assert!(headers.contains("Content-Type: text/javascript; charset=utf-8"));
+    assert!(headers.contains("Access-Control-Allow-Origin: null"));
+    assert_eq!(body, "globalThis.previewLoaded = true;");
+    assert_eq!(sandbox_get(&format!("{base}%2e%2e%2foutside.html")).0, 400);
+    assert_eq!(
+        sandbox_get(&format!("/api/preview/{id}~{}/index.html", "0".repeat(64))).0,
+        401
+    );
+    assert_eq!(sandbox_get("/api/workspace").0, 403);
+}
+
+#[cfg(unix)]
+#[test]
+fn workbench_routes_reject_symlinks_to_outside_the_root() {
+    let server = Server::start();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("page.html"), "outside").unwrap();
+    std::os::unix::fs::symlink(outside.path(), server.project.join("escape")).unwrap();
+    assert_eq!(
+        server
+            .call("GET", "/api/files/read?path=escape/page.html", None)
+            .0,
+        403
+    );
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                "/api/files/write",
+                Some(json!({
+                    "path":"escape/page.html", "content":"changed",
+                }))
+            )
+            .0,
+        403
+    );
+    assert_eq!(
+        server
+            .call("GET", "/api/preview/project/escape/page.html", None)
+            .0,
+        403
+    );
+    assert_eq!(
+        fs::read_to_string(outside.path().join("page.html")).unwrap(),
+        "outside"
+    );
+}
+
+#[test]
+fn workbench_stdio_lsp_handshake_diagnostics_navigation_and_shutdown() {
+    let fixture = tempfile::tempdir().unwrap();
+    let script = fixture.path().join("mock-lsp.cjs");
+    let log = fixture.path().join("lsp.log");
+    fs::write(&script, r#"
+const fs = require("node:fs");
+let pending = Buffer.alloc(0), uri;
+function send(message) {
+  const body = JSON.stringify({ jsonrpc: "2.0", ...message });
+  process.stdout.write("Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body);
+}
+function handle(message) {
+  fs.appendFileSync(process.env.GYUMU_TEST_LSP_LOG, JSON.stringify(message) + "\n");
+  const reply = result => send({ id: message.id, result });
+  const start = { line: 0, character: 1 }, end = { line: 0, character: 3 };
+  switch (message.method) {
+    case "initialize": reply({ capabilities: { textDocumentSync: 2 } }); break;
+    case "textDocument/didOpen":
+    case "textDocument/didChange":
+      uri = message.params.textDocument.uri;
+      send({ method: "textDocument/publishDiagnostics", params: {
+        uri, version: message.params.textDocument.version,
+        diagnostics: [{ range: { start, end }, severity: 2, message: "Fixture warning", source: "fixture" }]
+      } });
+      break;
+    case "textDocument/hover": reply({ contents: { kind: "markdown", value: "**Fixture hover**" } }); break;
+    case "textDocument/completion": reply({ items: Array.from({ length: 60 }, (_, i) =>
+      ({ label: "entry" + i, kind: 3, insertText: "insert" + i })) }); break;
+    case "textDocument/definition":
+      reply([{ uri, range: { start, end } }, { uri: "file:///outside.rs", range: { start, end } }]); break;
+    case "shutdown": reply(null); break;
+    case "exit": process.exit(0);
+  }
+}
+process.stdin.on("data", chunk => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    const split = pending.indexOf("\r\n\r\n");
+    if (split === -1) return;
+    const length = Number(pending.subarray(0, split).toString().split(":")[1]);
+    if (pending.length < split + 4 + length) return;
+    const message = JSON.parse(pending.subarray(split + 4, split + 4 + length));
+    pending = pending.subarray(split + 4 + length);
+    handle(message);
+  }
+});
+"#).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let command = format!("node \"{}\"", script.display());
+    let mut server = Server::start_with_env(
+        false,
+        Some(&path),
+        &[
+            ("GYUMU_LSP_OVERRIDE_RUST", &command),
+            ("GYUMU_TEST_LSP_LOG", log.to_str().unwrap()),
+        ],
+    );
+    fs::write(server.project.join("日本語 file.rs"), "fn first() {}\n").unwrap();
+    let path = "日本語 file.rs";
+    let sync = |version, text| {
+        server.ok(
+            "POST",
+            "/api/lsp/sync",
+            Some(json!({
+                "path":path,"language":"rust","version":version,"text":text,
+            })),
+        )
+    };
+    let status = server.ok("GET", "/api/lsp/status", None);
+    assert!(
+        status["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|server| server["language"] == "rust" && server["server_name"] == "node")
+    );
+    let opened = sync(1, "fn first() {}\n");
+    assert_eq!(opened["server_running"], true);
+    assert_eq!(opened["diagnostics"][0]["message"], "Fixture warning");
+    assert_eq!(sync(2, "fn second() {}\n")["diagnostics"][0]["severity"], 2);
+    let diagnostics = server.ok(
+        "GET",
+        "/api/lsp/diagnostics?path=%E6%97%A5%E6%9C%AC%E8%AA%9E%20file.rs",
+        None,
+    );
+    assert_eq!(diagnostics["diagnostics"][0]["end_character"], 3);
+    let position = |route| {
+        server.ok(
+            "POST",
+            route,
+            Some(json!({"path":path,"line":0,"character":1})),
+        )
+    };
+    assert_eq!(position("/api/lsp/hover")["contents"], "**Fixture hover**");
+    let complete = position("/api/lsp/complete");
+    assert_eq!(complete["items"].as_array().unwrap().len(), 50);
+    assert_eq!(complete["items"][0]["insert_text"], "insert0");
+    assert_eq!(
+        position("/api/lsp/definition")["locations"],
+        json!([{"path":path,"line":0,"character":1}])
+    );
+    server.ok(
+        "POST",
+        "/api/shutdown",
+        Some(json!({"stop_background":true})),
+    );
+    assert!(server.child.wait().unwrap().success());
+    let requests: Vec<Value> = fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let methods: Vec<_> = requests
+        .iter()
+        .map(|request| request["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "initialized",
+            "textDocument/didOpen",
+            "textDocument/didChange",
+            "textDocument/hover",
+            "textDocument/completion",
+            "textDocument/definition",
+            "shutdown",
+            "exit"
+        ]
+    );
+    assert!(
+        requests[0]["params"]["rootUri"]
+            .as_str()
+            .unwrap()
+            .starts_with("file:///")
+    );
+    assert_eq!(
+        requests[3]["params"]["contentChanges"][0]["range"]["end"]["line"],
+        1
+    );
+}
+
 #[cfg(all(
     target_arch = "x86_64",
     any(target_os = "linux", target_os = "windows")

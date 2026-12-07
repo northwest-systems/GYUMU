@@ -561,6 +561,61 @@ dialog#secretary-panel[open] {
   .roster-entry .generation, .detail-name .generation { width: 44px; }
   .status-tag { width: 54px; }
 }
+.wb-usage-button { grid-column: 1 / -1; width: 100%; margin-top: 8px; }
+.wb-instructions { min-width: 0; position: relative; }
+.wb-instructions summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border: var(--border-w) solid var(--border); white-space: nowrap; }
+.wb-instructions summary::-webkit-details-marker { display: none; }
+.wb-instructions summary:hover { border-color: var(--glow); }
+.wb-instruction-list { position: absolute; z-index: 8; right: 0; top: 100%; width: min(430px, 85vw); max-height: 250px; overflow-y: scroll; scrollbar-gutter: stable; display: grid; gap: 8px; }
+.wb-instruction-list code { display: block; white-space: normal; overflow-wrap: anywhere; }
+.secretary-settings > .wb-instructions { margin: 8px 0; }
+.secretary-settings .wb-instruction-list { position: static; width: 100%; }
+.wb-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; }
+.wb-toolbar > select { max-width: min(260px, 100%); }
+.wb-layout { display: grid; grid-template-columns: minmax(145px, 24%) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.wb-tree, .wb-pane { min-width: 0; min-height: 0; padding: 8px; }
+.wb-tree { display: grid; align-content: start; gap: 4px; max-height: max(430px, 65vh); }
+.wb-tree, .wb-text, .wb-markdown, .wb-results, .md-table, .mermaid-diagram { scrollbar-gutter: stable; overflow-y: scroll; }
+.wb-tree button { width: 100%; text-align: left; }
+.wb-tree button .icon { display: inline-block; vertical-align: text-bottom; margin-right: 6px; }
+.wb-tree-path { overflow-wrap: anywhere; padding: 4px 8px; }
+.wb-pane { display: grid; align-content: start; gap: 8px; }
+.wb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.wb-row form { display: flex; flex: 1; gap: 8px; min-width: 0; }
+.wb-row form input { flex: 1; }
+.wb-editor { min-width: 0; display: grid; grid-template-columns: 5.25em minmax(0, 1fr); height: clamp(290px, 50vh, 720px); border: var(--border-w) solid var(--border); background: #090F18; }
+.wb-gutter, .wb-text { font: 13px/22px var(--mono); margin: 0; padding: 6px 8px; }
+.wb-gutter { text-align: right; overflow: hidden; color: var(--muted); border-right: var(--border-w) solid var(--line); user-select: none; }
+.wb-gutter div { height: 22px; overflow: hidden; white-space: nowrap; }
+.wb-gutter [data-severity="1"], .wb-errors { color: #ff9a9f; }
+.wb-gutter [data-severity="2"], .wb-warnings { color: #ffcf85; }
+.wb-text { resize: none; border: 0; background: transparent; tab-size: 2; overflow-x: auto; }
+.wb-status { min-height: 32px; font-family: var(--mono); gap: 6px 12px; align-items: center; }
+.wb-status strong, .wb-status code { overflow-wrap: anywhere; }
+.wb-results { max-height: 220px; display: grid; gap: 4px; }
+.wb-results button { width: 100%; text-align: left; }
+.wb-pane .terminal { height: clamp(290px, 50vh, 720px); }
+.wb-markdown { min-height: 290px; max-height: 66vh; padding: 12px; border: var(--border-w) solid var(--line); background: #090F18; overflow-wrap: anywhere; }
+.wb-markdown > * + * { margin-top: 12px; }
+.wb-markdown a { color: var(--glow-core); }
+.wb-markdown pre, .wb-markdown blockquote { padding: 8px 12px; background: var(--surface); border-left: 2px solid var(--line); }
+.wb-markdown .md-task { list-style: none; }
+.wb-markdown .md-task input { height: auto; vertical-align: middle; }
+.md-table, .mermaid-diagram { overflow-x: auto; }
+.md-table table { border-collapse: collapse; }
+.md-table :is(th, td) { padding: 4px 10px; border: var(--border-w) solid var(--line); }
+.md-left { text-align: left; }
+.md-center { text-align: center; }
+.md-right { text-align: right; }
+.mermaid-diagram { border: var(--border-w) solid var(--line); background: #090F18; }
+.mermaid-diagram svg { display: block; }
+.wb-preview { width: 100%; height: clamp(300px, 62vh, 850px); border: var(--border-w) solid var(--line); background: #090F18; }
+.wb-usage-meters { display: grid; gap: 12px; }
+@media (max-width: 720px) {
+  .wb-layout { grid-template-columns: minmax(0, 1fr); }
+  .wb-tree { max-height: 190px; }
+  .team-workdir .wb-instructions summary { padding-inline: 4px; }
+}
 </style>
 </head>
 <body>
@@ -1011,6 +1066,19 @@ async function refreshWorkspace() {
     }
     const previousSecretary = state.secretary;
     applyWorkspace(data);
+    if (workbench.team) {
+      const team = state.teams.find(item => item.id === workbench.team);
+      if (team?.effective_workdir !== workbench.teamRoot) {
+        const dirty = workbench.file && workbench.file.text !== workbench.file.saved;
+        workbench.fileSerial++;
+        workbench.microTarget = "";
+        if (dirty && !workbench.staleRoot) {
+          workbench.staleRoot = true;
+          workbench.needsRender = true;
+          announce("チームの作業フォルダが変更されました。未保存のテキストを残しています。");
+        } else if (!dirty) workbenchTeam(team?.id ?? "", true);
+      }
+    }
     render(undefined, true);
     if (state.tab === "agents") await loadPersonaNotes(activeAgent(), serial);
     if (secretaryPanel.open && !secretaryBusy) {
@@ -1788,7 +1856,9 @@ function syncPTY() {
   const body = visible && !machine && bodyView === "pty" ? activeBody() : undefined;
   const target = secretaryCliVisible() && !document.hidden ? secretarySession.id :
     machine && bodySessionRunning(machine) && machineAccess(machine) !== "none" ? machine.id :
-    body && bodySessionRunning(body) ? body.id : undefined;
+    body && bodySessionRunning(body) ? body.id :
+    state.tab === "workbench" && workbench.mode === "editor" && !workspace.hidden && !workspace.inert &&
+      !document.hidden && !modal.open && !secretaryPanel.open ? workbench.microTarget || undefined : undefined;
   if (target === ptyTarget) return false;
   if (ptyTarget) sendWS({ type: "pty.detach" });
   ptySnapshotReceived = false;
@@ -1813,7 +1883,8 @@ function secretaryCliVisible() {
 function updateConnection() {
   const cli = secretaryCliVisible();
   const root = cli ? secretaryPanel : screen;
-  const session = cli ? secretarySession : activeMachine() || activeBody();
+  const session = cli ? secretarySession : state.tab === "workbench" && workbench.microTarget
+    ? { id: workbench.microTarget } : activeMachine() || activeBody();
   const status = root.querySelector("[data-ws-status]");
   if (status) status.textContent = "WS: " + wsStatus;
   const pty = root.querySelector("[data-pty-status]");
@@ -1909,6 +1980,7 @@ function onSocketMessage(event) {
       ptyAttachment = undefined;
       ptyFailure = "EXITED";
       updateConnection();
+      if (target === workbench.microTarget) pollWorkbench();
       announce("端末セッションが終了しました。");
       break;
     case "pty.detached":
@@ -2035,6 +2107,9 @@ const sprite = (key, draftIcon, iconState) => '<span class="sprite">' + spriteAr
 const action = (name, label, attributes = "") =>
   `<button type="button" data-action="${name}" ${attributes}>${label}</button>`;
 const utilityIcons = {
+  workbench: '<path d="M1.5 2.5h13v11h-13zM6 2.5v11M8.5 6l2 2-2 2m3 0h1.5"/>',
+  folder: '<path d="M1.5 4h5l1.5 1.5h6.5V13h-13z"/>',
+  file: '<path d="M3.5 1.5h6L13 5v9.5H3.5zM9.5 1.5V5H13m-7 3h4.5M6 11h4.5"/>',
   bell: '<path d="M2 11.5 3.5 9.5V6a4.5 4.5 0 0 1 9 0v3.5l1.5 2zM6 14h4"/>',
   nametag: '<path d="M1.5 2.5h13v11h-13zM3.5 11V9.5h4V11M9.5 6H12m-2.5 3H12"/><circle cx="5.5" cy="6.5" r="1.25"/>',
   user: '<circle cx="8" cy="4.5" r="2.5"/><path d="M2.5 14v-1a5.5 5.5 0 0 1 11 0v1z"/>',
@@ -2166,9 +2241,848 @@ function meters(item) {
   </div>`;
 }
 
+function markdownEscape(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function markdownInline(source, depth = 0, links = true) {
+  if (depth >= 12) return markdownEscape(source);
+  const tokens = /(`+)([^`]+)\1|\[([^\[\]\n]+)\]\((<[^>\n]+>|[^()\s]*(?:\([^()\n]*\)[^()\s]*)*)\)|(\*\*|__|~~|\*|_)(?=\S)(.+?\S|\S)\5/g;
+  let html = "", start = 0;
+  for (const match of source.matchAll(tokens)) {
+    html += markdownEscape(source.slice(start, match.index));
+    if (match[1]) {
+      html += `<code>${markdownEscape(match[2])}</code>`;
+    } else if (match[3]) {
+      const href = match[4].trim().replace(/^<([^>]+)>$/, "$1");
+      const safe = href && !/[\x00-\x20\x7f\\]/.test(href) && !href.startsWith("//")
+        && (/^https?:\/\/[^/]/i.test(href) || (!href.split(/[/?#]/, 1)[0].includes(":")
+          && !/&(?:#[xX]?[a-f0-9]+|[a-z][a-z0-9]+);/i.test(href)));
+      const label = markdownInline(match[3], depth + 1, false);
+      const target = /^https?:\/\//i.test(href) ? ' target="_blank"' : "";
+      html += safe && links ? `<a href="${markdownEscape(href)}"${target} rel="noopener noreferrer">${label}</a>` : label;
+    } else {
+      const tag = match[5] === "~~" ? "del" : match[5].length === 2 ? "strong" : "em";
+      html += `<${tag}>${markdownInline(match[6], depth + 1, links)}</${tag}>`;
+    }
+    start = match.index + match[0].length;
+  }
+  return html + markdownEscape(source.slice(start));
+}
+
+function renderMarkdown(source, depth = 0) {
+  if (depth >= 12) return `<pre>${markdownEscape(source)}</pre>`;
+  const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
+  const html = [];
+  const list = /^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/;
+  const rule = /^\s{0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
+  const fence = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`~]*)\s*$/;
+  const heading = /^\s{0,3}(#{1,6})(?:\s+|$)(.*)$/;
+  const quote = /^\s{0,3}>\s?/;
+  const cells = line => line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/)
+    .map(cell => cell.trim().replace(/\\\|/g, "|"));
+  const table = index => lines[index]?.includes("|") && lines[index + 1]?.includes("|")
+    && cells(lines[index + 1]).every(value => /^:?-{3,}:?$/.test(value));
+  for (let index = 0; index < lines.length;) {
+    const line = lines[index++];
+    if (!line.trim()) continue;
+    const block = line.match(fence), title = line.match(heading), item = line.match(list);
+    if (block) {
+      const code = [];
+      const closing = new RegExp(`^\\s{0,3}${block[1][0]}{${block[1].length},}\\s*$`);
+      while (index < lines.length && !closing.test(lines[index])) code.push(lines[index++]);
+      if (index < lines.length) index++;
+      const text = code.join("\n");
+      html.push(block[2].toLowerCase() === "mermaid" ? renderMermaidSvg(text) :
+        `<pre><code>${markdownEscape(text)}</code></pre>`);
+    } else if (title) {
+      const level = title[1].length;
+      html.push(`<h${level}>${markdownInline(title[2].replace(/\s+#+\s*$/, ""))}</h${level}>`);
+    } else if (rule.test(line)) {
+      html.push("<hr>");
+    } else if (quote.test(line)) {
+      const quoted = [line.replace(quote, "")];
+      while (quote.test(lines[index] ?? "")) quoted.push(lines[index++].replace(quote, ""));
+      html.push(`<blockquote>${renderMarkdown(quoted.join("\n"), depth + 1)}</blockquote>`);
+    } else if (table(index - 1)) {
+      const headers = cells(line);
+      const alignment = cells(lines[index++]).map(value => value.endsWith(":")
+        ? value.startsWith(":") ? "center" : "right" : "left");
+      const row = (values, tag) => "<tr>" + headers.map((_, column) =>
+        `<${tag} class="md-${alignment[column] ?? "left"}">${markdownInline(values[column] ?? "")}</${tag}>`
+      ).join("") + "</tr>";
+      const rows = [];
+      while (lines[index]?.includes("|")) rows.push(row(cells(lines[index++]), "td"));
+      html.push(`<div class="md-table"><table><thead>${row(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table></div>`);
+    } else if (item) {
+      const ordered = /^\d/.test(item[1]), tag = ordered ? "ol" : "ul", items = [];
+      let next = item;
+      do {
+        const task = next[2].match(/^\[([ xX])\]\s+(.*)$/);
+        items.push(task ? `<li class="md-task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}> ${markdownInline(task[2])}</li>` :
+          `<li>${markdownInline(next[2])}</li>`);
+        next = lines[index]?.match(list);
+        if (!next || /^\d/.test(next[1]) !== ordered || rule.test(lines[index])) break;
+        index++;
+      } while (next);
+      html.push(`<${tag}${ordered ? ` start="${parseInt(item[1], 10)}"` : ""}>${items.join("")}</${tag}>`);
+    } else {
+      const paragraph = [line];
+      while (lines[index]?.trim() && ![fence, heading, rule, quote, list].some(pattern => pattern.test(lines[index]))
+          && !table(index)) paragraph.push(lines[index++]);
+      html.push(`<p>${markdownInline(paragraph.join("\n"))}</p>`);
+    }
+  }
+  return html.join("\n");
+}
+
+const diagramSvg = (width, height, description, body) =>
+  `<div class="mermaid-diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${description}">` +
+  `<rect width="${width}" height="${height}" fill="#090F18"/><g font-family="monospace" font-size="13">${body}</g></svg></div>`;
+const diagramText = (x, y, text, align = "middle") =>
+  `<text x="${x}" y="${y}" dominant-baseline="central" text-anchor="${align}" fill="#d4f1ff">${markdownEscape(text)}</text>`;
+const diagramBox = (x, y, w, h) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#142537" stroke="#8acfff"/>`;
+
+function diagramEdge(x, y, toX, toY, head = true, dashed = false, thick = false) {
+  const angle = Math.atan2(toY - y, toX - x);
+  const wing = offset => `${toX - 9 * Math.cos(angle + offset)},${toY - 9 * Math.sin(angle + offset)}`;
+  return `<path d="M${x},${y} L${toX},${toY}" stroke="#8acfff" stroke-width="${thick ? 3 : 1}"${dashed ? ' stroke-dasharray="5 4"' : ""} fill="none"/>` +
+    (head ? `<polyline points="${wing(-.47)} ${toX},${toY} ${wing(.47)}" fill="none" stroke="#8acfff"/>` : "");
+}
+
+function mermaidGraph(lines, direction, stateDiagram) {
+  const nodes = new Map(), edges = [], groups = [];
+  let group;
+  const endpoint = /^(\[\*\]|[\w][\w.-]*?)(?=\s|[(\[{\-=:]|$)\s*(?:\(\((.*?)\)\)|\[(.*?)\]|\((.*?)\)|\{(.*?)\})?/;
+  const node = (id, label, shape) => {
+    const previous = nodes.get(id);
+    if (!previous || label !== undefined) {
+      nodes.set(id, { id, label: (label ?? id).replace(/^"(.*)"$/, "$1"), shape,
+        group: group ?? previous?.group, rank: 0 });
+    }
+    return id;
+  };
+  const readNode = (text, terminal) => {
+    const match = text.match(endpoint);
+    if (!match) throw Error("node");
+    const [, id, circle, box, rounded, diamond] = match;
+    return [id === "[*]" ? node(terminal, "", "point") :
+      node(id, circle ?? box ?? rounded ?? diamond, circle !== undefined ? "circle" :
+        diamond !== undefined ? "diamond" : "box"), text.slice(match[0].length).trim()];
+  };
+  for (const line of lines) {
+    const start = line.match(/^subgraph\s+(?:(\S+?)\s*\[(.+)\]|(.+))$/i);
+    if (start) {
+      group = { label: (start[2] ?? start[3]).replace(/^"(.*)"$/, "$1"), parent: group };
+      groups.push(group);
+      continue;
+    }
+    if (/^end$/i.test(line)) { group = group?.parent; continue; }
+    if (/^direction\s+(TD|TB|LR|RL|BT)$/i.test(line)) continue;
+    const named = stateDiagram && line.match(/^state\s+"(.+)"\s+as\s+([\w.-]+)$/i);
+    if (named) { node(named[2], named[1], "box"); continue; }
+    const description = stateDiagram && line.match(/^([\w.-]+)\s*:\s*(.+)$/);
+    if (description) { node(description[1], description[2], "box"); continue; }
+    let [from, rest] = readNode(stateDiagram ? line.replace(/^state\s+/i, "") : line, "[start]");
+    while (rest) {
+      const arrow = rest.match(/^(-->|---|-\.->|==>)\s*(?:\|([^|]*)\|\s*)?/)
+        ?? rest.match(/^(--)\s+(.+?)\s+-->(?:\s*)/);
+      if (!arrow) throw Error("edge");
+      const [to, tail] = readNode(rest.slice(arrow[0].length), "[end]");
+      const labeled = stateDiagram && tail.startsWith(":");
+      edges.push({ from, to, label: labeled ? tail.slice(1).trim() : arrow[2] ?? "", arrow: arrow[1] });
+      rest = labeled ? "" : tail;
+      from = to;
+    }
+  }
+  if (!nodes.size || nodes.size > 100 || edges.length > 200) throw Error("diagram size");
+  const next = new Map([...nodes.keys()].map(id => [id, []]));
+  const reaches = (from, to, seen = new Set()) => {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return next.get(from).some(id => reaches(id, to, seen));
+  };
+  const ranked = edges.filter(({ from, to }) => {
+    if (reaches(to, from)) return false;
+    next.get(from).push(to);
+    return true;
+  });
+  for (let pass = 0; pass < nodes.size; pass++) {
+    let changed = false;
+    for (const edge of ranked) {
+      const from = nodes.get(edge.from), to = nodes.get(edge.to);
+      if (to.rank <= from.rank) { to.rank = from.rank + 1; changed = true; }
+    }
+    if (!changed) break;
+  }
+  const horizontal = direction === "LR" || direction === "RL", reverse = direction === "RL" || direction === "BT";
+  const values = [...nodes.values()];
+  const maxRank = Math.max(...values.map(node => node.rank));
+  const ranks = Array.from({ length: maxRank + 1 }, () => []);
+  const diameter = item => Math.max(42, item.label.length * 8 + 24);
+  const nodeWidth = Math.max(108, ...values.map(item => diameter(item) + (item.shape === "diamond" ? 24 : 0)));
+  const nodeHeight = Math.max(54, ...values.filter(item => item.shape === "circle").map(diameter));
+  const labelSpace = Math.max(50, ...edges.map(edge => edge.label.length * 8 + 22));
+  const across = horizontal ? nodeHeight + 58 : Math.max(nodeWidth + 48, labelSpace);
+  const forward = horizontal ? nodeWidth + labelSpace : nodeHeight + 70;
+  for (const item of values) ranks[reverse ? maxRank - item.rank : item.rank].push(item);
+  const acrossCount = Math.max(...ranks.map(rank => rank.length));
+  ranks.forEach((rank, index) => rank.forEach((item, slot) => {
+    const parallel = 48 + forward * index + (horizontal ? nodeWidth : nodeHeight) / 2;
+    const perpendicular = 48 + across * (slot + (acrossCount - rank.length) / 2) + (horizontal ? nodeHeight : nodeWidth) / 2;
+    [item.x, item.y] = horizontal ? [parallel, perpendicular] : [perpendicular, parallel];
+    item.w = item.shape === "point" ? 16 : item.shape === "circle" ? diameter(item) : nodeWidth;
+    item.h = item.shape === "point" || item.shape === "circle" ? item.w : 48;
+  }));
+  let svg = "";
+  for (const region of groups) {
+    const members = values.filter(item => {
+      for (let ancestor = item.group; ancestor; ancestor = ancestor.parent) if (ancestor === region) return true;
+      return false;
+    });
+    if (!members.length) continue;
+    const x = Math.min(...members.map(item => item.x - item.w / 2)) - 16;
+    const y = Math.min(...members.map(item => item.y - item.h / 2)) - 27;
+    const right = Math.max(...members.map(item => item.x + item.w / 2)) + 16;
+    const bottom = Math.max(...members.map(item => item.y + item.h / 2)) + 16;
+    svg += diagramBox(x, y, right - x, bottom - y) + diagramText(x + 8, y + 13, region.label, "start");
+  }
+  for (const edge of edges) {
+    const from = nodes.get(edge.from), to = nodes.get(edge.to);
+    if (from === to) {
+      const x = from.x + from.w / 2, y = from.y;
+      svg += `<path d="M${x},${y - 10} h18 v25 h-18 l6,-4 m-6,4 l6,4" fill="none" stroke="#8acfff"/>`;
+      if (edge.label) svg += diagramText(x + 22, y - 15, edge.label, "start");
+      continue;
+    }
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const border = item => item.shape === "diamond"
+      ? 1 / (Math.abs(dx) / (item.w / 2) + Math.abs(dy) / (item.h / 2))
+      : item.shape === "circle" || item.shape === "point" ? (item.w / 2) / Math.hypot(dx, dy)
+        : Math.min(Math.abs(item.w / 2 / dx), Math.abs(item.h / 2 / dy));
+    svg += diagramEdge(from.x + dx * border(from), from.y + dy * border(from),
+      to.x - dx * border(to), to.y - dy * border(to), edge.arrow !== "---", edge.arrow === "-.->", edge.arrow === "==>");
+    if (edge.label) {
+      const x = (from.x + to.x) / 2, y = (from.y + to.y) / 2 - 12;
+      svg += `<rect x="${x - edge.label.length * 4 - 3}" y="${y - 9}" width="${edge.label.length * 8 + 6}" height="18" fill="#090F18"/>`
+        + diagramText(x, y, edge.label);
+    }
+  }
+  for (const { x, y, w, h, shape, label } of values) {
+    svg += shape === "diamond" ?
+      `<polygon points="${x},${y-h/2} ${x+w/2},${y} ${x},${y+h/2} ${x-w/2},${y}" fill="#142537" stroke="#8acfff"/>` :
+      shape === "circle" || shape === "point" ?
+        `<circle cx="${x}" cy="${y}" r="${w/2}" fill="${shape === "point" ? "#8acfff" : "#142537"}" stroke="#8acfff"/>` :
+        diagramBox(x-w/2, y-h/2, w, h);
+    svg += diagramText(x, y, label);
+  }
+  const acrossSize = 96 + (acrossCount - 1) * across + (horizontal ? nodeHeight : nodeWidth);
+  const forwardSize = 96 + maxRank * forward + (horizontal ? nodeWidth : nodeHeight);
+  return diagramSvg(horizontal ? forwardSize : acrossSize, horizontal ? acrossSize : forwardSize,
+    stateDiagram ? "Mermaid state diagram" : "Mermaid flowchart", svg);
+}
+
+function mermaidSequence(lines) {
+  const people = new Map(), events = [];
+  const add = id => { if (!people.has(id)) people.set(id, { label: id }); };
+  for (const line of lines) {
+    const person = line.match(/^(participant|actor)\s+([\w.-]+)(?:\s+as\s+(.+))?$/i);
+    const note = line.match(/^note\s+(left of|right of|over)\s+([\w.-]+)(?:\s*,\s*([\w.-]+))?\s*:\s*(.*)$/i);
+    const message = line.match(/^([\w.-]+?)\s*(-->>|->>|-->|->)\s*([\w.-]+)\s*:\s*(.*)$/);
+    if (person) people.set(person[2], { label: person[3] ?? person[2], actor: person[1].toLowerCase() === "actor" });
+    else if (note) { add(note[2]); if (note[3]) add(note[3]); events.push({ note }); }
+    else if (message) { add(message[1]); add(message[3]); events.push({ message }); }
+    else throw Error("sequence statement");
+  }
+  if (!people.size || people.size > 40) throw Error("diagram size");
+  const space = Math.max(150, ...events.map(({ note, message }) => (note?.[4] ?? message?.[4] ?? "").length * 8 + 48),
+    ...[...people.values()].map(person => person.label.length * 8 + 30));
+  const width = (people.size + 1) * space, height = 105 + events.length * 58;
+  let svg = "", index = 0;
+  for (const person of people.values()) {
+    const x = person.x = (++index) * space;
+    svg += diagramEdge(x, 57, x, height - 24, false, true);
+    svg += person.actor
+      ? `<circle cx="${x}" cy="17" r="5" fill="none" stroke="#8acfff"/><path d="M${x},22 v12 m-8,-7 h16 m-8,7 l-6,7 m6,-7 l6,7" fill="none" stroke="#8acfff"/>` + diagramText(x, 51, person.label)
+      : diagramBox(x - (space - 24) / 2, 16, space - 24, 38) + diagramText(x, 35, person.label);
+  }
+  events.forEach(({ note, message }, index) => {
+    const y = 86 + index * 58;
+    if (note) {
+      const [, placement, first, second, label] = note;
+      const a = people.get(first).x, b = second ? people.get(second).x : a;
+      const boxWidth = Math.max(label.length * 8 + 20, Math.abs(a - b) + 40);
+      const x = /^left/i.test(placement) ? a - boxWidth - 12 : /^right/i.test(placement) ? a + 12 : (a + b - boxWidth) / 2;
+      svg += diagramBox(x, y - 16, boxWidth, 32) + diagramText(x + boxWidth / 2, y, label);
+    } else {
+      const [, from, arrow, to, label] = message;
+      const x = people.get(from).x, end = people.get(to).x, dashed = arrow.startsWith("--"), head = arrow.endsWith(">>");
+      svg += x === end ? diagramEdge(x, y, x + 32, y, false, dashed) +
+        diagramEdge(x + 32, y, x + 32, y + 19, false, dashed) +
+        diagramEdge(x + 32, y + 19, x, y + 19, head, dashed) : diagramEdge(x, y, end, y, head, dashed);
+      svg += diagramText(x === end ? x + 10 : (x + end) / 2, y - 15, label, x === end ? "start" : "middle");
+    }
+  });
+  return diagramSvg(width, height, "Mermaid sequence diagram", svg);
+}
+
+function mermaidPie(header, lines) {
+  const title = header.match(/\btitle\s+(.+)$/i)?.[1] ?? lines[0]?.match(/^title\s+(.+)$/i)?.[1] ?? "";
+  if (/^title\s/i.test(lines[0] ?? "")) lines = lines.slice(1);
+  const slices = lines.map(line => line.match(/^"([^"]+)"\s*:\s*(\d+(?:\.\d+)?)$/));
+  if (!slices.length || slices.some(slice => !slice)) throw Error("pie slice");
+  const total = slices.reduce((sum, slice) => sum + Number(slice[2]), 0);
+  if (!total || !Number.isFinite(total)) throw Error("pie total");
+  const fills = ["#142537", "#224563", "#30658b", "#4084ab", "#51688d", "#36415c"];
+  const height = Math.max(256, 66 + slices.length * 26);
+  const width = Math.max(400, title.length * 8 + 24, ...slices.map(slice => slice[1].length * 8 + 330));
+  const cx = 124, cy = height / 2, radius = 88;
+  let angle = -Math.PI / 2, svg = title ? diagramText(width / 2, 22, title) : "";
+  slices.forEach(([, label, value], index) => {
+    const part = Number(value) / total, end = angle + part * Math.PI * 2;
+    const point = radians => `${cx + Math.cos(radians) * radius},${cy + Math.sin(radians) * radius}`;
+    const fill = fills[index % fills.length];
+    if (part === 1) svg += `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${fill}" stroke="#8acfff"/>`;
+    else if (part > 0) svg += `<path d="M${cx},${cy} L${point(angle)} A${radius},${radius} 0 ${part > .5 ? 1 : 0} 1 ${point(end)} Z" fill="${fill}" stroke="#8acfff"/>`;
+    angle = end;
+    const y = 52 + index * 26;
+    svg += `<rect x="236" y="${y - 7}" width="14" height="14" fill="${fill}" stroke="#8acfff"/>` +
+      diagramText(260, y, `${label} ${Math.round(part * 1000) / 10}%`, "start");
+  });
+  return diagramSvg(width, height, "Mermaid pie chart", svg);
+}
+
+function renderMermaidSvg(source) {
+  try {
+    if (source.length > 32000) throw Error("diagram size");
+    const [header = "", ...lines] = String(source).replace(/\r\n?/g, "\n").split("\n")
+      .flatMap(line => line.trim().match(/(?:[^";]+|"[^"]*")+/g) ?? [])
+      .map(line => line.trim()).filter(line => line && !line.startsWith("%%"));
+    if (lines.length > 200) throw Error("diagram size");
+    const graph = header.match(/^(?:flowchart|graph)(?:\s+(TD|TB|LR|RL|BT))?$/i);
+    if (graph) return mermaidGraph(lines, graph[1]?.toUpperCase() ?? "TD", false);
+    if (/^sequenceDiagram$/i.test(header)) return mermaidSequence(lines);
+    if (/^stateDiagram(?:-v2)?$/i.test(header)) return mermaidGraph(lines, "TD", true);
+    if (/^pie(?:\s|$)/i.test(header)) return mermaidPie(header, lines);
+  } catch {
+    // Keep the source visible if its syntax cannot be rendered.
+  }
+  return `<div class="mermaid-diagram"><p>Mermaid 図を描画できません。</p><pre><code>${markdownEscape(source)}</code></pre></div>`;
+}
+
+const workbench = {
+  team: undefined, mode: "editor", dir: "", entries: [], file: null,
+  previewInput: "", previewUrl: "", previewBase: "", microTarget: "", needsRender: true,
+  catalog: null, listSerial: 0, fileSerial: 0, version: 0
+};
+const instructionLists = new Map();
+
+function instructionMount(key, root) {
+  return `<div data-instruction-scope="${escape(key)}" data-instruction-root="${escape(root)}"></div>`;
+}
+
+function updateInstructions(root) {
+  for (const mount of root.querySelectorAll("[data-instruction-scope]")) {
+    const { instructionScope: scope, instructionRoot: path } = mount.dataset;
+    const query = scope === "secretary" ? "scope=secretary"
+      : scope ? "team_id=" + encodeURIComponent(scope) : "";
+    const cacheKey = JSON.stringify([scope, path]);
+    let cache = instructionLists.get(cacheKey);
+    if (!cache || Date.now() - cache.time > 20000) {
+      cache = { time: Date.now(), files: cache?.files };
+      instructionLists.set(cacheKey, cache);
+      request("/api/instructions?" + query).then(result => {
+        cache.files = result.external_instructions;
+        updateInstructions(screen);
+        if (secretaryPanel.open) updateInstructions(secretaryPanel);
+      }, () => {});
+    }
+    const files = cache.files ?? [];
+    const html = files.length ? `<details class="wb-instructions">
+      <summary>${utilityIcon("next")}外部規約: ${files.length}件</summary>
+      <div class="panel frame wb-instruction-list small">
+        <p>プロバイダー CLI は GYUMU の SOUL・COMMON・スキルに加え、該当する外部規約を読み込みます。</p>
+        ${files.map(file => `<div><span>${escape(file.scope)} / ${escape(file.provider_hint)} · ${number(file.size_bytes)} B</span><code>${escape(file.path)}</code></div>`).join("")}
+      </div></details>` : "";
+    if (mount.dataset.instructionMarkup !== html) {
+      const open = mount.querySelector("details")?.open;
+      mount.innerHTML = html;
+      if (open && files.length) mount.querySelector("details").open = true;
+      mount.dataset.instructionMarkup = html;
+    }
+  }
+}
+
+let usageRefresh = 0;
+async function refreshUsage() {
+  const serial = ++usageRefresh;
+  const output = modalContent.querySelector("#wb-usage-meters");
+  const refresh = modalContent.querySelector('[data-action="usage-refresh"]');
+  if (!output) return;
+  refresh.disabled = true;
+  try {
+    const data = await request("/api/usage");
+    if (serial !== usageRefresh || !output.isConnected) return;
+    const body = activeBody();
+    const provider = state.agents.find(agent => agent.id === body?.agentId)?.provider ?? "codex";
+    const budgets = data.context_budgets;
+    const team = (state.tab === "workbench" ? workbench.team : state.activeTeam) || null;
+    const budget = budgets.find(item => item.target === body?.id && item.team_id === team)
+      ?? budgets.find(item => item.team_id === team && item.estimated_tokens !== null)
+      ?? budgets.find(item => item.team_id === team);
+    const percent = value => Number.isFinite(value) ? Math.round(Math.min(100, Math.max(value, 0))) : null;
+    const usageGauge = (label, value, suffix = "") => {
+      const remaining = percent(value);
+      return `<div>${gauge(label, remaining ?? 0, remaining === null ? "未取得" : `${remaining}%${suffix}`)}</div>`;
+    };
+    const providersWithLimits = new Set([provider, ...data.provider_limits.map(limit => limit.provider)]);
+    output.innerHTML = [...providersWithLimits].map(name =>
+      [["5h", "5h 残量"], ["weekly", "週間残量"], ["context", "プロバイダー コンテキスト"]]
+        .map(([window, label]) => usageGauge(providersWithLimits.size > 1 ? `${escape(name)} ${label}` : label,
+          data.provider_limits.find(limit => limit.window === window && limit.provider === name)?.remaining_percent))
+        .join("")).join("")
+      + usageGauge("コンテキスト予算", budget?.remaining_percent,
+        budget?.estimated_tokens == null ? "" : ` · ${number(budget.estimated_tokens)} / ${number(budget.context_pack_tokens_estimated)} tok`)
+      + (budget ? `<p class="small muted">${escape(budget.profile)} · 世代交代目安 ${number(budget.rebirth_threshold_tokens)} tok</p>` : "");
+    applyLayoutValues(output);
+  } catch (error) {
+    if (output.isConnected) output.textContent = "未取得 · " + error.message;
+  } finally {
+    if (refresh.isConnected) refresh.disabled = false;
+  }
+}
+
+function workbenchQuery(params = {}) {
+  const query = new URLSearchParams(params);
+  if (workbench.team) query.set("team_id", workbench.team);
+  return "?" + query;
+}
+
+function redrawWorkbench(focus) {
+  workbench.needsRender = true;
+  if (state.tab === "workbench") render(focus, true);
+}
+
+async function listWorkbench(dir = workbench.dir) {
+  const serial = ++workbench.listSerial;
+  try {
+    const result = await request("/api/files" + workbenchQuery({ dir }));
+    if (serial !== workbench.listSerial) return;
+    Object.assign(workbench, { dir: result.dir, entries: result.entries, previewBase: result.preview_base });
+    redrawWorkbench();
+  } catch (error) {
+    if (serial === workbench.listSerial) reportError(error, "ファイル一覧の取得");
+  }
+}
+
+function workbenchTeam(team, force = false) {
+  if (workbench.team === team && !force) return;
+  workbench.listSerial++;
+  workbench.fileSerial++;
+  Object.assign(workbench, { team, dir: "", entries: [], file: null, microTarget: "",
+    previewInput: "", previewUrl: "", previewBase: "", needsRender: true, staleRoot: false });
+  const view = state.teams.find(item => item.id === team);
+  workbench.teamRoot = view?.effective_workdir;
+  listWorkbench();
+}
+
+function enterWorkbench(team) {
+  if (workbench.team !== team && !canLeaveWorkbenchFile()) return;
+  workbenchTeam(team);
+  state.tab = "workbench";
+  if (!workbench.catalog) request("/api/lsp/status").then(catalog => {
+    workbench.catalog = catalog;
+    redrawWorkbench();
+  }, error => reportError(error, "LSP の検出"));
+  redrawWorkbench();
+}
+
+function canLeaveWorkbenchFile() {
+  const file = workbench.file;
+  if (file?.saving) { announce("ファイルを保存しています。"); return false; }
+  return !file || file.text === file.saved || window.confirm("未保存の変更を破棄しますか？");
+}
+
+function workbenchScreen() {
+  const { team, mode, dir, entries, file, microTarget, catalog } = workbench;
+  const choices = [["editor", "エディタ (LSP)"], ["markdown", "Markdown / Mermaid"], ["html", "HTML ブラウザ"]];
+  const matches = entry => entry.kind === "dir" || mode === "editor" ||
+    entry.language === (mode === "markdown" ? "markdown" : "html");
+  const activeRoot = state.teams.find(item => item.id === team)?.effective_workdir ?? "";
+  const stale = workbench.staleRoot;
+  const tree = `<aside class="panel frame wb-tree" aria-label="ワークスペース ファイル">
+    <div class="wb-tree-path small muted">${escape(dir || ".")}</div>
+    ${dir ? action("wb-dir", utilityIcon("previous") + " ..", `data-value="${escape(dir.split("/").slice(0, -1).join("/"))}"`) : ""}
+    ${entries.filter(matches).map(entry => action(entry.kind === "dir" ? "wb-dir" : "wb-file",
+      utilityIcon(entry.kind === "dir" ? "folder" : "file") + `<span>${escape(entry.name)}</span>`,
+      `data-value="${escape(entry.path)}" title="${escape(entry.name)}" aria-pressed="${entry.kind === "file" &&
+        (mode === "html" ? workbench.previewInput === entry.path : file?.path === entry.path)}"`)).join("")}
+  </aside>`;
+  let pane;
+  if (mode === "html") {
+    pane = `<div class="wb-row"><form id="wb-preview-form">
+      <input id="wb-preview-url" aria-label="HTML ファイルまたはループバック URL" placeholder="index.html / http://localhost:3000" value="${escape(workbench.previewInput)}" spellcheck="false">
+      <button type="submit">表示</button>
+      ${iconAction("wb-preview-reload", "generation", "HTML を再読み込み", workbench.previewUrl ? "" : "disabled")}
+    </form></div>
+    ${workbench.previewUrl ? `<iframe class="wb-preview" title="HTML プレビュー" sandbox="allow-scripts allow-forms" src="${escape(workbench.previewUrl)}"></iframe>` : ""}`;
+  } else if (mode === "markdown") {
+    const shown = file?.language === "markdown" && !file.binary;
+    pane = `<div class="wb-row">${action("wb-mode", "エディタで開く", `data-value="editor" ${shown ? "" : "disabled"}`)}
+      ${iconAction("wb-reload", "generation", "Markdown を再読み込み", shown ? "" : "disabled")}</div>
+      <article class="wb-markdown">${shown ? renderMarkdown(file.text) : '<p class="muted">Markdown ファイルを選択してください。</p>'}</article>`;
+  } else {
+    const editable = file && !file.binary;
+    const microEnabled = catalog?.micro_available && editable;
+    pane = `<div class="wb-row" role="group" aria-label="エディタの切替">
+      ${tabButton("wb-builtin", "内蔵エディタ", !microTarget, "builtin")}
+      ${tabButton("wb-micro", "micro (PTY)", Boolean(microTarget), "micro", microEnabled ? "" : "disabled")}
+      ${catalog && !catalog.micro_available ? '<span class="small muted">micro: 未検出</span>' : ""}
+      ${editable && !microTarget ? `${iconAction("wb-save", "check", "保存 (Ctrl+S)", stale ? "disabled" : "")}
+        ${iconAction("wb-hover", "preview", "ホバー (Ctrl+K)")}
+        ${iconAction("wb-definition", "next", "定義へ移動 (F12)")}` : ""}
+    </div>`;
+    if (!editable) {
+      pane += `<p class="empty">${file?.binary ? "バイナリファイルです。" : "編集するファイルを選択してください。"}</p>`;
+    } else if (microTarget) {
+      pane += terminalPanel({ id: microTarget, status: "working" });
+    } else {
+      pane += `<div class="wb-row" id="wb-editor-tools" hidden></div>
+        <div class="wb-editor"><div class="wb-gutter" id="wb-gutter" aria-hidden="true"></div>
+          <textarea class="wb-text" id="wb-text" aria-label="ファイルエディタ" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        </div>`;
+    }
+    if (editable) pane += `<div id="wb-status" class="statusbar wb-status">
+      <strong id="wb-filename"></strong><span id="wb-position"></span><span id="wb-lsp-status"></span>
+      ${action("wb-diagnostics", '<span class="wb-errors">Err <span id="wb-errors">0</span></span> · <span class="wb-warnings">Warn <span id="wb-warnings">0</span></span>',
+        'id="wb-diagnostics-toggle" aria-label="LSP 診断" aria-expanded="false"')}
+      ${microTarget ? '<span data-pty-status></span>' : '<span>^S 保存 ^F 検索 ^G 行移動 ^Space 補完 F12 定義</span>'}
+      </div><div id="wb-results" class="wb-results" hidden></div>`;
+  }
+  return `<div class="page-title"><h1>ワークベンチ</h1></div>
+    <div><div class="panel frame wb-toolbar">
+      <select id="wb-team" aria-label="ワークベンチの作業フォルダ">
+        <option value="">プロジェクト</option>
+        ${state.teams.map(item => `<option value="${escape(item.id)}" ${item.id === team ? "selected" : ""}>${escape(item.name)}</option>`).join("")}
+      </select>
+      ${instructionMount(team, activeRoot)}
+      <div class="tabs" role="group" aria-label="ワークベンチのモード">
+        ${choices.map(([id, label]) => tabButton("wb-mode", label, mode === id, id)).join("")}
+      </div>
+    </div>${stale ? '<p class="small muted">作業フォルダが変更されたため、保存するにはチームを選び直してください。</p>' : ""}
+    <div class="wb-layout">${tree}<section class="panel frame wb-pane">${pane}</section></div></div>`;
+}
+
+function workbenchPreview(input) {
+  const value = input.trim();
+  if (/^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}(?:[/?#]|$)/i.test(value)
+      && !/[\x00-\x20\x7f\\]/.test(value)) {
+    const url = new URL(value);
+    if (url.port || /^http:\/\/(?:127\.0\.0\.1|localhost):0*80(?:[/?#]|$)/i.test(value)) return url.href;
+  }
+  if (!workbench.previewBase || /^[\\/]/.test(value) || /[:\x00\\]/.test(value)
+      || value.split("/").includes("..") || !/\.html?$/i.test(value)) {
+    throw Error("ワークスペースの HTML ファイルまたはポート付きの HTTP ループバック URL を指定してください。");
+  }
+  return workbench.previewBase + value.split("/").map(part => encodeURIComponent(part)).join("/");
+}
+
+function showWorkbenchPreview(value) {
+  try {
+    const url = workbenchPreview(value);
+    Object.assign(workbench, { previewInput: value, previewUrl: url });
+    redrawWorkbench();
+  } catch (error) { reportError(error, "HTML プレビュー"); }
+}
+
+function resetWorkbenchResults() {
+  const results = screen.querySelector("#wb-results");
+  if (results) { results.hidden = true; results.replaceChildren(); }
+  screen.querySelector("#wb-diagnostics-toggle")?.setAttribute("aria-expanded", "false");
+  workbench.completion = null;
+}
+
+function editPosition(input) {
+  const before = input.value.slice(0, input.selectionStart);
+  const line = before.split("\n");
+  return { line: line.length - 1, character: line.at(-1).length };
+}
+
+function updateWorkbenchEditor(redrawGutter = true) {
+  const file = workbench.file;
+  const name = screen.querySelector("#wb-filename");
+  if (!file || !name) return;
+  name.textContent = file.path + (file.text === file.saved ? "" : "*");
+  const input = screen.querySelector("#wb-text");
+  const { line, character } = input ? editPosition(input) : { line: 0, character: 0 };
+  screen.querySelector("#wb-position").textContent = input ? `Ln ${line + 1}, Col ${character + 1}` : "";
+  screen.querySelector("#wb-lsp-status").textContent = `LSP: ${file.server ?? (file.lspError ? "接続失敗" : "未検出")}`;
+  const diagnostics = file.diagnostics;
+  screen.querySelector("#wb-errors").textContent = diagnostics.filter(item => item.severity === 1).length;
+  screen.querySelector("#wb-warnings").textContent = diagnostics.filter(item => item.severity === 2).length;
+  const gutter = screen.querySelector("#wb-gutter");
+  if (gutter && redrawGutter) {
+    const levels = new Map();
+    for (const item of diagnostics) {
+      if (item.severity <= 2) levels.set(item.line, Math.min(item.severity, levels.get(item.line) ?? 2));
+    }
+    gutter.innerHTML = Array.from({ length: file.text.split("\n").length }, (_, index) => {
+      const severity = levels.get(index);
+      return `<div${severity ? ` data-severity="${severity}"` : ""}>${severity === 1 ? "! " : severity === 2 ? "△ " : ""}${index + 1}</div>`;
+    }).join("");
+    gutter.scrollTop = input.scrollTop;
+  }
+  if (screen.querySelector("#wb-diagnostics-toggle")?.getAttribute("aria-expanded") === "true" && redrawGutter) {
+    showWorkbenchDiagnostics();
+  }
+}
+
+async function openWorkbenchFile(path, { reload = false, position = null } = {}) {
+  if (workbench.staleRoot) {
+    if (!canLeaveWorkbenchFile()) return;
+    workbenchTeam(state.teams.some(team => team.id === workbench.team) ? workbench.team : "", true);
+    redrawWorkbench();
+    return;
+  }
+  if (!reload && workbench.file?.path === path) {
+    if (position) goWorkbenchLine(position.line + 1, position.character);
+    return;
+  }
+  if (!canLeaveWorkbenchFile()) return;
+  const serial = ++workbench.fileSerial;
+  try {
+    const item = await request("/api/files/read" + workbenchQuery({ path }));
+    if (serial !== workbench.fileSerial) return;
+    const text = item.content.replace(/\r\n?/g, "\n");
+    const eol = item.content.includes("\r\n") ? "\r\n" : "\n";
+    workbench.file = { path, language: item.language, binary: item.binary, text, saved: text, eol,
+      diagnostics: [], version: ++workbench.version };
+    workbench.microTarget = "";
+    redrawWorkbench(workbench.mode === "editor" ? "#wb-text" : undefined);
+    if (position) goWorkbenchLine(position.line + 1, position.character);
+    if (!item.binary && workbench.mode === "editor") syncWorkbenchFile(workbench.file);
+  } catch (error) {
+    if (serial === workbench.fileSerial) reportError(error, "ファイルの読み込み");
+  }
+}
+
+async function saveWorkbenchFile() {
+  const file = workbench.file;
+  if (!file || file.binary || file.saving || workbench.microTarget || workbench.staleRoot) return;
+  file.saving = true;
+  const saved = file.text;
+  const content = file.eol === "\n" ? saved : saved.replaceAll("\n", file.eol);
+  try {
+    await request("/api/files/write", "PUT", { team_id: workbench.team || null, path: file.path, content });
+    file.saved = saved;
+    if (file === workbench.file) updateWorkbenchEditor(false);
+    announce("保存しました。 " + file.path);
+  } catch (error) { reportError(error, "ファイルの保存"); }
+  finally { file.saving = false; }
+}
+
+async function syncWorkbenchFile(file) {
+  if (!file || file.binary || workbench.file !== file || workbench.staleRoot) return false;
+  if (workbench.catalog?.servers.some(server => server.language === file.language && !server.available)
+      || workbench.catalog && !workbench.catalog.servers.some(server => server.language === file.language)) return false;
+  if (file.syncing) {
+    await file.syncing;
+    return workbench.file === file && (file.synced === file.version
+      ? Boolean(file.server) : syncWorkbenchFile(file));
+  }
+  if (file.synced === file.version) return Boolean(file.server);
+  const { path, language, version, text } = file;
+  file.syncing = request("/api/lsp/sync", "POST", { team_id: workbench.team || null, path, language, version, text })
+    .then(result => {
+      file.server = result.server_running ? result.server_name : null;
+      file.lspError = false;
+      if (file.version === version) file.diagnostics = result.diagnostics;
+    }, () => { file.server = null; file.lspError = true; }).finally(() => {
+      file.synced = version;
+      file.syncing = null;
+      if (workbench.file === file) updateWorkbenchEditor();
+    });
+  await file.syncing;
+  return workbench.file === file && Boolean(file.server);
+}
+
+let workbenchSyncTimer;
+function editWorkbenchText(input) {
+  const file = workbench.file;
+  if (!file || file.text === input.value) return;
+  file.text = input.value;
+  file.version = ++workbench.version;
+  clearTimeout(workbenchSyncTimer);
+  workbenchSyncTimer = setTimeout(() => syncWorkbenchFile(file), 300);
+  updateWorkbenchEditor();
+}
+
+function showWorkbenchDiagnostics() {
+  const results = screen.querySelector("#wb-results"), file = workbench.file;
+  if (!results || !file) return;
+  results.hidden = false;
+  screen.querySelector("#wb-diagnostics-toggle").setAttribute("aria-expanded", "true");
+  const labels = { 1: "Error", 2: "Warn", 3: "Info", 4: "Hint" };
+  const html = file.diagnostics.map(item => {
+    const label = `${labels[item.severity] ?? "LSP"} ${item.line + 1}:${item.character + 1} ${item.message}`;
+    return action("wb-diagnostic-line", escape(label),
+      `data-line="${item.line}" data-character="${item.character}" title="${escape(label)}" ${workbench.microTarget ? "disabled" : ""}`);
+  }).join("") || '<p class="small muted">診断はありません。</p>';
+  if (results.dataset.diagnostics !== html || !results.firstChild) results.innerHTML = html;
+  results.dataset.diagnostics = html;
+}
+
+function goWorkbenchLine(line, character = 0) {
+  const input = screen.querySelector("#wb-text");
+  if (!input || !Number.isFinite(line)) return;
+  const lines = input.value.split("\n");
+  const index = Math.min(lines.length - 1, Math.max(0, line - 1));
+  const offset = index ? lines.slice(0, index).join("\n").length + 1 : 0;
+  input.focus();
+  input.setSelectionRange(offset + Math.min(lines[index].length, character), offset + Math.min(lines[index].length, character));
+  if (index * 22 < input.scrollTop || (index + 1) * 22 > input.scrollTop + input.clientHeight) {
+    input.scrollTop = Math.max(0, index * 22 - input.clientHeight / 3);
+  }
+  updateWorkbenchEditor(false);
+}
+
+function workbenchTool(kind) {
+  const input = screen.querySelector("#wb-text"), tools = screen.querySelector("#wb-editor-tools");
+  if (!input || !tools) return;
+  const find = kind === "find";
+  tools.hidden = false;
+  tools.innerHTML = `<form id="wb-tool-form" data-tool="${kind}">
+    <input aria-label="${find ? "検索語" : "行番号"}" ${find ? "" : 'type="number" min="1"'} required>
+    <button type="submit">${find ? "検索" : "行移動"}</button>
+    ${iconAction("wb-tool-close", "close", "閉じる")}
+    </form>`;
+  const field = tools.querySelector("input");
+  if (find) field.value = input.value.slice(input.selectionStart, input.selectionEnd).split("\n")[0];
+  field.focus();
+  field.select();
+}
+
+function workbenchToolSubmit(form) {
+  const input = screen.querySelector("#wb-text");
+  const value = form.querySelector("input").value;
+  if (!input || !value) return;
+  if (form.dataset.tool === "line") {
+    form.parentElement.hidden = true;
+    goWorkbenchLine(Number(value));
+    return;
+  }
+  const next = input.value.indexOf(value, input.selectionEnd);
+  const index = next >= 0 ? next : input.value.indexOf(value);
+  if (index < 0) { announce("検索語が見つかりません。"); return; }
+  const before = input.value.slice(0, index).split("\n");
+  goWorkbenchLine(before.length, before.at(-1).length);
+  input.setSelectionRange(index, index + value.length);
+  updateWorkbenchEditor(false);
+}
+
+async function workbenchPositionRequest(kind) {
+  const input = screen.querySelector("#wb-text"), file = workbench.file;
+  if (!input || !file) return;
+  const offset = input.selectionStart;
+  const position = editPosition(input);
+  const version = file.version;
+  const current = () => workbench.file === file && file.version === version &&
+    input.isConnected && input.selectionStart === offset;
+  try {
+    if (!await syncWorkbenchFile(file)) { if (current()) announce("LSP サーバーを利用できません。"); return; }
+    if (!current()) return;
+    const result = await request("/api/lsp/" + kind, "POST",
+      { team_id: workbench.team || null, path: file.path, ...position });
+    if (!current()) return;
+    resetWorkbenchResults();
+    if (kind === "definition" && result.locations.length === 1) {
+      const location = result.locations[0];
+      await openWorkbenchFile(location.path, { position: location });
+      return;
+    }
+    const results = screen.querySelector("#wb-results");
+    results.hidden = false;
+    if (kind === "hover") {
+      results.innerHTML = `<div class="wb-markdown">${result.contents ? renderMarkdown(result.contents) : "<p>ホバー情報はありません。</p>"}</div>`;
+    } else if (kind === "complete") {
+      workbench.completion = { file, input, offset, version, items: result.items };
+      results.innerHTML = result.items.map((item, index) => action("wb-insert",
+        `${escape(item.label)}${item.detail ? " · " + escape(item.detail) : ""}`, `data-value="${index}"`)).join("")
+        || "<p>補完候補はありません。</p>";
+      results.querySelector("button")?.focus();
+    } else {
+      results.innerHTML = result.locations.map(location => action("wb-definition-line",
+        escape(`${location.path}:${location.line + 1}:${location.character + 1}`),
+        `data-value="${escape(location.path)}" data-line="${location.line}" data-character="${location.character}"`)).join("")
+        || "<p>定義が見つかりません。</p>";
+    }
+  } catch (error) { if (current()) reportError(error, "LSP"); }
+}
+
+function insertWorkbenchCompletion(index) {
+  const completion = workbench.completion;
+  if (!completion || completion.file !== workbench.file || completion.version !== completion.file.version) return;
+  const { input, offset, items } = completion;
+  const prefix = input.value.slice(0, offset).match(/[\p{L}\p{N}_$]+$/u)?.[0] ?? "";
+  input.setRangeText(items[index].insert_text, offset - prefix.length, offset, "end");
+  resetWorkbenchResults();
+  input.focus();
+  editWorkbenchText(input);
+}
+
+async function startWorkbenchMicro() {
+  const file = workbench.file;
+  if (!file || file.binary || !workbench.catalog?.micro_available || workbench.microTarget || workbench.staleRoot) return;
+  if (file.text !== file.saved) { announce("micro を開く前にファイルを保存してください。"); return; }
+  try {
+    const result = await request("/api/files/micro", "POST", { team_id: workbench.team || null, path: file.path });
+    if (workbench.file !== file) return;
+    workbench.microTarget = result.target;
+    redrawWorkbench(".terminal-ime");
+    syncWorkbenchFile(file);
+  } catch (error) { reportError(error, "micro の起動"); }
+}
+
+let workbenchPolling = false;
+async function pollWorkbench() {
+  const file = workbench.file;
+  if (!file || file.binary || state.tab !== "workbench" || workbench.mode !== "editor" ||
+      document.hidden || workbenchPolling) return;
+  workbenchPolling = true;
+  try {
+    if (workbench.microTarget && file.text === file.saved) {
+      const result = await request("/api/files/read" + workbenchQuery({ path: file.path }));
+      if (file !== workbench.file) return;
+      const disk = result.content.replace(/\r\n?/g, "\n");
+      if (!result.binary && disk !== file.saved) {
+        file.text = disk;
+        file.saved = disk;
+        file.version = ++workbench.version;
+        await syncWorkbenchFile(file);
+      }
+    }
+    if (file.server) {
+      const version = file.version;
+      const result = await request("/api/lsp/diagnostics" + workbenchQuery({ path: file.path }));
+      if (file === workbench.file && file.version === version && file.synced === version &&
+          JSON.stringify(file.diagnostics) !== JSON.stringify(result.diagnostics)) {
+        file.diagnostics = result.diagnostics;
+        updateWorkbenchEditor();
+      }
+    }
+  } catch {
+    // The workdir or file can change while the editor is open.
+  } finally { workbenchPolling = false; }
+}
+
 const navItems = [
   ["home", "全チーム"],
   ["party", "チーム操作"],
+  ["workbench", "ワークベンチ"],
   ["agents", "エージェント格"],
   ["library", "ライブラリ"],
   ["guide", "GYUMUとは"]
@@ -2202,7 +3116,7 @@ function renderChrome() {
     return gauge(index === 0 ? "稼働ボディ" : "稼働機械", percentage, `${working}/${items.length}`);
   });
   const container = document.querySelector("#summary");
-  container.innerHTML = summary.join("");
+  container.innerHTML = summary.join("") + action("usage-open", "トークン残量", 'class="wb-usage-button"');
   applyLayoutValues(container);
   renderVersions();
 }
@@ -2256,7 +3170,7 @@ function render(preferredFocus, preserve = false) {
   const keepFocus = preserve && screen.contains(current) && current.id;
   const selection = keepFocus && typeof current.selectionStart === "number"
     ? [current.selectionStart, current.selectionEnd, current.selectionDirection] : null;
-  const regions = ".terminal, .chat-log, .osc-strip pre, .slot-editor, .agent-list, .artifact-list, .party-roster, .party-detail";
+  const regions = ".terminal, .chat-log, .osc-strip pre, .slot-editor, .agent-list, .artifact-list, .party-roster, .party-detail, .wb-text, .wb-tree, .wb-markdown";
   const positions = preserve ? [...screen.querySelectorAll(regions)].map(node =>
     ({ top: node.scrollTop, left: node.scrollLeft, atEnd: node.hasAttribute("data-scroll-end") &&
       node.scrollHeight - node.scrollTop - node.clientHeight < 8 })) : [];
@@ -2264,11 +3178,20 @@ function render(preferredFocus, preserve = false) {
   syncPTY();
   renderChrome();
   screen.dataset.tab = state.tab;
-  screen.innerHTML = (state.loaded ? { home: homeScreen, agents: agentsScreen, party: partyScreen, library: libraryScreen, guide: guideScreen }[state.tab]()
-    : `<p class="empty">ワークスペースを取得しています。 ${action("retry-workspace", "再取得")}</p>`) +
-    (state.loaded && state.tab === "party" ? "" : connectionStatus());
+  const reuseWorkbench = state.tab === "workbench" && renderedTab === "workbench" && !workbench.needsRender;
+  if (!reuseWorkbench) {
+    screen.innerHTML = (state.loaded ? { home: homeScreen, agents: agentsScreen, party: partyScreen,
+      library: libraryScreen, guide: guideScreen, workbench: workbenchScreen }[state.tab]()
+      : `<p class="empty">ワークスペースを取得しています。 ${action("retry-workspace", "再取得")}</p>`) +
+      (state.loaded && state.tab === "party" ? "" : connectionStatus());
+    if (state.tab === "workbench") {
+      workbench.needsRender = false;
+      const editor = screen.querySelector("#wb-text");
+      if (editor) editor.value = workbench.file.text;
+    }
+    mountTerminal(screen, previousTerminal);
+  }
   renderGuideVersions();
-  mountTerminal(screen, previousTerminal);
   applyLayoutValues(screen);
   resizeChatComposer(screen.querySelector("#chat-input"));
   screen.scrollTop = renderedTab === state.tab ? scrollTop : 0;
@@ -2291,6 +3214,8 @@ function render(preferredFocus, preserve = false) {
       Object.entries(focusData).every(([key, value]) => button.dataset[key] === value) && !button.disabled)?.focus({ preventScroll: preserve });
   }
   updateConnection();
+  updateInstructions(screen);
+  if (state.tab === "workbench" && !reuseWorkbench) updateWorkbenchEditor();
   requestAnimationFrame(resizePTY);
   refreshTooltip();
 }
@@ -2467,6 +3392,9 @@ function partyScreen() {
     <div class="team-workdir small muted">
       <span>作業フォルダ</span><code title="${escape(team.effective_workdir)}">${escape(team.effective_workdir)}</code>
       ${action("edit-team-workdir", "編集", 'aria-label="チームの作業フォルダとシェルを編集"')}
+      ${action("open-workbench", utilityIcon("workbench") + '<span class="button-label">ワークベンチ</span>',
+        `class="button-with-icon" data-team="${escape(team.id)}"`)}
+      ${instructionMount(team.id, team.effective_workdir)}
     </div>
   </div>
   <div class="layout party-layout">
@@ -2897,6 +3825,7 @@ function renderSecretary() {
     </div></div>
     <details class="secretary-settings"${settingsOpen ? " open" : ""}>
       <summary>${utilityIcon("next")}<span>秘書設定</span><span class="secretary-settings-preview small"></span></summary>
+      ${instructionMount("secretary", state.secretary.effective_workdir)}
       <form id="secretary-persona-form">
         <label class="field">担当エージェント格
           <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
@@ -2925,6 +3854,7 @@ function renderSecretary() {
     <p class="secretary-feedback small" role="status"></p>
   </div>`;
   updateSecretaryStatus();
+  updateInstructions(secretaryPanel);
   mountTerminal(secretaryPanel, previousTerminal);
   resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
   if (terminalFocused) secretaryPanel.querySelector(".terminal-ime")?.focus({ preventScroll: true });
@@ -3705,6 +4635,50 @@ function enterTeam(teamId, id, view = "chat") {
 }
 
 const handlers = {
+  "open-workbench": ({ team }) => enterWorkbench(team),
+  "usage-open": () => {
+    openModal("トークン残量", `<div class="dialog-fields">
+      <div class="actions">${iconAction("usage-refresh", "generation", "トークン残量を更新")}</div>
+      <div id="wb-usage-meters" class="wb-usage-meters" aria-live="polite">未取得</div></div>`);
+    return refreshUsage();
+  },
+  "usage-refresh": refreshUsage,
+  "wb-mode": ({ value }) => {
+    workbench.mode = value;
+    redrawWorkbench();
+    if (value === "editor") syncWorkbenchFile(workbench.file);
+  },
+  "wb-dir": ({ value }) => listWorkbench(value),
+  "wb-file": ({ value }) => workbench.mode === "html" ? showWorkbenchPreview(value) : openWorkbenchFile(value),
+  "wb-reload": () => workbench.file && openWorkbenchFile(workbench.file.path, { reload: true }),
+  "wb-preview-reload": () => {
+    const frame = screen.querySelector(".wb-preview");
+    if (frame) frame.src = workbench.previewUrl;
+  },
+  "wb-save": saveWorkbenchFile,
+  "wb-micro": startWorkbenchMicro,
+  "wb-builtin": async () => {
+    const target = workbench.microTarget;
+    if (!target) return;
+    await pollWorkbench();
+    if (workbench.microTarget !== target) return;
+    workbench.microTarget = "";
+    redrawWorkbench("#wb-text");
+  },
+  "wb-hover": () => workbenchPositionRequest("hover"),
+  "wb-definition": () => workbenchPositionRequest("definition"),
+  "wb-definition-line": ({ value, line, character }) =>
+    openWorkbenchFile(value, { position: { line: Number(line), character: Number(character) } }),
+  "wb-diagnostics": (_, button) => {
+    if (button.getAttribute("aria-expanded") === "true") resetWorkbenchResults();
+    else showWorkbenchDiagnostics();
+  },
+  "wb-diagnostic-line": ({ line, character }) => goWorkbenchLine(Number(line) + 1, Number(character)),
+  "wb-insert": ({ value }) => insertWorkbenchCompletion(Number(value)),
+  "wb-tool-close": () => {
+    screen.querySelector("#wb-editor-tools").hidden = true;
+    screen.querySelector("#wb-text")?.focus();
+  },
   "check-update": async () => {
     if (updateChecking) return;
     updateChecking = true;
@@ -3872,6 +4846,7 @@ const handlers = {
   },
   "permission-page": ({ value }) => { permissionPage += Number(value); render(); },
   "main-tab": ({ value }) => {
+    if (value === "workbench") return enterWorkbench(workbench.team ?? state.activeTeam ?? "");
     state.tab = value;
     render();
     if (value === "agents") loadPersonaNotes(activeAgent());
@@ -4371,6 +5346,29 @@ async function copyText(value, button, event) {
 }
 
 screen.addEventListener("click", event => {
+  const link = event.target.closest(".wb-markdown a");
+  if (link && workbench.mode === "markdown" && workbench.file && !link.target) {
+    event.preventDefault();
+    const href = link.getAttribute("href");
+    if (!href.startsWith("#")) {
+      const base = "http://workspace.invalid/" + workbench.file.path.split("/").map(encodeURIComponent).join("/");
+      try {
+        const url = new URL(href, base);
+        const path = decodeURIComponent(url.pathname.slice(1));
+        if (/\.html?$/i.test(path)) {
+          workbench.mode = "html";
+          showWorkbenchPreview(path);
+        } else openWorkbenchFile(path);
+      } catch (error) { reportError(error, "リンクを開く"); }
+    } else {
+      const fragment = href.slice(1);
+      const slug = value => value.toLowerCase().trim().replace(/[^\p{L}\p{N}_ -]/gu, "").replaceAll(" ", "-");
+      const heading = [...link.closest(".wb-markdown").querySelectorAll("h1,h2,h3,h4,h5,h6")]
+        .find(item => encodeURIComponent(slug(item.textContent)) === fragment || slug(item.textContent) === fragment);
+      heading?.scrollIntoView({ block: "start" });
+    }
+    return;
+  }
   const button = event.target.closest('button[data-action="copy-session"]');
   if (!button) return;
   event.stopPropagation();
@@ -4551,6 +5549,13 @@ document.addEventListener("change", async event => {
   const field = event.target;
   if (field.matches("select, input[type=checkbox]")) travelLight(field, null, 220);
   if (field.id === "team-switch") enterTeam(field.value);
+  if (field.id === "wb-team") {
+    if (canLeaveWorkbenchFile()) {
+      workbenchTeam(field.value);
+      redrawWorkbench("#wb-team");
+    }
+    else field.value = workbench.team;
+  }
   if (field.id === "machine-template") {
     const template = libraryItem("machines", field.value);
     const { machineName, startCommand } = field.form.elements;
@@ -4662,6 +5667,69 @@ secretaryPanel.addEventListener("submit", async event => {
     }
   }
 });
+
+screen.addEventListener("submit", event => {
+  const form = event.target;
+  if (form.id === "wb-preview-form") {
+    event.preventDefault();
+    showWorkbenchPreview(form.querySelector("input").value);
+  } else if (form.id === "wb-tool-form") {
+    event.preventDefault();
+    workbenchToolSubmit(form);
+  }
+});
+screen.addEventListener("input", event => {
+  if (event.target.id === "wb-text") editWorkbenchText(event.target);
+});
+screen.addEventListener("scroll", event => {
+  if (event.target.id === "wb-text") screen.querySelector("#wb-gutter").scrollTop = event.target.scrollTop;
+}, true);
+screen.addEventListener("select", event => {
+  if (event.target.id === "wb-text") updateWorkbenchEditor(false);
+});
+screen.addEventListener("keyup", event => {
+  if (event.target.id === "wb-text") updateWorkbenchEditor(false);
+});
+screen.addEventListener("pointerup", event => {
+  if (event.target.id === "wb-text") updateWorkbenchEditor(false);
+});
+screen.addEventListener("keydown", event => {
+  const input = event.target;
+  if (input.closest("#wb-results") && workbench.completion) {
+    if (event.key === "Escape") {
+      resetWorkbenchResults();
+      screen.querySelector("#wb-text")?.focus();
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const buttons = [...input.closest("#wb-results").querySelectorAll("button")];
+      const offset = event.key === "ArrowDown" ? 1 : -1;
+      buttons[(buttons.indexOf(input) + offset + buttons.length) % buttons.length]?.focus();
+      return;
+    }
+  }
+  if (input.id !== "wb-text" || event.isComposing) return;
+  const key = (event.ctrlKey || event.metaKey) ? "Ctrl+" + event.key.toLowerCase() : event.key;
+  const commands = {
+    "Ctrl+s": saveWorkbenchFile,
+    "Ctrl+f": () => workbenchTool("find"),
+    "Ctrl+g": () => workbenchTool("line"),
+    "Ctrl+ ": () => workbenchPositionRequest("complete"),
+    "Ctrl+k": () => workbenchPositionRequest("hover"),
+    F12: () => workbenchPositionRequest("definition"),
+    Tab: () => {
+      input.setRangeText("  ", input.selectionStart, input.selectionEnd, "end");
+      editWorkbenchText(input);
+    }
+  };
+  if (commands[key] && !(key === "Tab" && event.shiftKey)) {
+    event.preventDefault();
+    event.stopPropagation();
+    commands[key]();
+  }
+});
+setInterval(pollWorkbench, 1500);
 
 document.querySelector(".emblem").innerHTML = spriteArt("base");
 secretary.innerHTML = action("secretary-toggle", sprite("manager") + '<span class="button-label">秘書LLM</span>',
