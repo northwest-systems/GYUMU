@@ -19,6 +19,7 @@ impl Settings {
         generation: u32,
         workdir: PathBuf,
         mut env: std::collections::BTreeMap<String, String>,
+        shell: Option<String>,
     ) -> Result<PtyTargetPlan> {
         let profile = self.profiles()?.load(persona)?;
         let individual_id = IndividualId::parse(target)?;
@@ -85,9 +86,19 @@ impl Settings {
             .map_err(|error| GyumuError::InvalidArgument(error.to_string()))?;
             env.insert("PATH".into(), path.to_string_lossy().into_owned());
         }
-        let launch = build_adapter(profile.default_provider()?)?
+        let provider = profile.default_provider()?;
+        let mut launch = build_adapter(provider)?
             .prepare(&context, &workdir, env)?
             .spec;
+        if cfg!(windows) && shell.as_deref() == Some("wsl") {
+            if provider == crate::core::model::ProviderKind::Mock {
+                launch.program = "/bin/sh".into();
+                launch.args = crate::provider::mock::posix_args();
+            } else {
+                // Resolve the provider against the Linux login shell's PATH.
+                launch.program = provider.as_str().into();
+            }
+        }
         Ok(PtyTargetPlan::Active(PtyLaunchSpec {
             workdir: launch.workdir.into(),
             command: PtyCommand::Program {
@@ -95,6 +106,7 @@ impl Settings {
                 args: launch.args,
             },
             env: launch.env,
+            shell,
         }))
     }
 

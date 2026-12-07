@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-desktop-action"
+description = "Allows the LUMEN window action command."
+commands.allow = ["desktop_action"]

@@ -1,20 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod process;
+#[path = "../../src/ui/server_info.rs"]
+mod server_info;
 
 use std::collections::VecDeque;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use tauri::ipc::CapabilityBuilder;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{RunEvent, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use url::{Host, Url};
 
 use process::ManagedChild;
@@ -120,22 +124,55 @@ fn resolve_gyumu_binary(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
 struct Server {
     url: Url,
     _child: Option<ManagedChild>,
+    reconnected: bool,
 }
 
-fn launch_server(args: LaunchArgs, closing: &AtomicBool) -> Result<Server, String> {
+fn reconnect(project: &Path, data: &Path) -> Option<Server> {
+    let project = project.canonicalize().ok()?;
+    let saved = server_info::ServerInfo::read(data, &project).ok()?;
+    if !saved.healthy() {
+        return None;
+    }
+    Some(Server {
+        url: parse_startup_url(&server_info::server_url(saved.address, &saved.token)).ok()?,
+        _child: None,
+        reconnected: true,
+    })
+}
+
+fn launch_server(
+    mut args: LaunchArgs,
+    closing: &AtomicBool,
+    local_data: Option<PathBuf>,
+) -> Result<Server, String> {
     if let Some(url) = args.connect_url {
         let url = Url::parse(&url).map_err(|err| format!("接続 URL が無効です。\n{err}"))?;
         validate_loopback(&url)?;
-        return Ok(Server { url, _child: None });
+        return Ok(Server {
+            url,
+            _child: None,
+            reconnected: false,
+        });
     }
 
+    let project = args
+        .project
+        .take()
+        .or_else(|| env::var("GYUMU_PROJECT_ROOT").ok().map(PathBuf::from))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let data = args
+        .data_dir
+        .take()
+        .or_else(|| env::var("GYUMU_DATA_DIR").ok().map(PathBuf::from))
+        .or_else(|| local_data.map(|path| path.join("gyumu")));
+    if let Some(server) = data.as_deref().and_then(|data| reconnect(&project, data)) {
+        return Ok(server);
+    }
     let bin = resolve_gyumu_binary(args.gyumu_bin)?;
     let mut command = Command::new(&bin);
     command.args(["ui", "--host", "127.0.0.1", "--port", "0"]);
-    if let Some(project) = args.project {
-        command.arg("--project").arg(project);
-    }
-    if let Some(data_dir) = args.data_dir {
+    command.arg("--project").arg(&project);
+    if let Some(data_dir) = &data {
         command.arg("--data-dir").arg(data_dir);
     }
     command
@@ -198,9 +235,15 @@ fn launch_server(args: LaunchArgs, closing: &AtomicBool) -> Result<Server, Strin
         Ok(url) => Ok(Server {
             url,
             _child: Some(child),
+            reconnected: false,
         }),
         Err(err) => {
             let status = child.stop();
+            if !closing.load(Ordering::Acquire) {
+                if let Some(server) = data.as_deref().and_then(|data| reconnect(&project, data)) {
+                    return Ok(server);
+                }
+            }
             // Descendants can retain the pipe on Unix. Read the available tail without
             // waiting indefinitely for all writers to close.
             let _ = stderr_finished.recv_timeout(Duration::from_millis(200));
@@ -367,6 +410,7 @@ fn is_server_origin(url: &Url, server: &Url) -> bool {
 
 #[derive(Default)]
 struct LaunchState {
+    close_confirmed: AtomicBool,
     closing: AtomicBool,
     worker: Mutex<Option<JoinHandle<()>>>,
     server: Mutex<Option<Server>>,
@@ -401,6 +445,7 @@ fn show_launch_error(window: &WebviewWindow, error: &str) {
 }
 
 fn start_worker(window: WebviewWindow, state: Arc<LaunchState>, args: Result<LaunchArgs, String>) {
+    let local_data = window.path().local_data_dir().ok();
     let mut worker = state.worker.lock().unwrap();
     if state.closing.load(Ordering::Acquire) {
         return;
@@ -411,10 +456,11 @@ fn start_worker(window: WebviewWindow, state: Arc<LaunchState>, args: Result<Lau
         .name("gyumu-launch".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(|| {
-                args.and_then(|args| launch_server(args, &launch_state.closing))
+                args.and_then(|args| launch_server(args, &launch_state.closing, local_data))
             })
             .unwrap_or_else(|_| Err("gyumu CLI の起動処理が中断されました。".into()));
             let destination = result.map(|server| {
+                debug_assert!(!server.reconnected || server._child.is_none());
                 let url = server.url.clone();
                 *launch_state.server.lock().unwrap() = Some(server);
                 url
@@ -431,7 +477,15 @@ fn start_worker(window: WebviewWindow, state: Arc<LaunchState>, args: Result<Lau
                 match destination {
                     Err(err) => show_launch_error(&ui_window, &err),
                     Ok(url) => {
-                        if let Err(err) = ui_window.navigate(url) {
+                        let remote = CapabilityBuilder::new("desktop-server")
+                            .local(false)
+                            .window("main")
+                            .remote(format!("{}/*", url.origin().ascii_serialization()))
+                            .permission("allow-desktop-action");
+                        if let Err(err) = ui_window
+                            .add_capability(remote)
+                            .and_then(|()| ui_window.navigate(url))
+                        {
                             ui_state.server.lock().unwrap().take();
                             show_launch_error(
                                 &ui_window,
@@ -453,15 +507,113 @@ fn start_worker(window: WebviewWindow, state: Arc<LaunchState>, args: Result<Lau
     }
 }
 
+fn stop_server(window: &WebviewWindow, url: &Url) -> Result<(), String> {
+    let token = url
+        .query_pairs()
+        .find(|(key, _)| key == "token")
+        .map(|(_, value)| value.into_owned())
+        .or_else(|| {
+            window
+                .cookies_for_url(url.clone())
+                .ok()?
+                .into_iter()
+                .find(|cookie| cookie.name() == "gyumu_session")
+                .map(|cookie| cookie.value().to_owned())
+        })
+        .ok_or("バックグラウンドを終了するには GYUMU の認証が必要です。")?;
+    let host = match url.host() {
+        Some(Host::Ipv4(ip)) => IpAddr::from(ip),
+        Some(Host::Ipv6(ip)) => IpAddr::from(ip),
+        _ => IpAddr::from(Ipv4Addr::LOCALHOST),
+    };
+    let port = url
+        .port_or_known_default()
+        .ok_or("接続ポートを取得できませんでした。")?;
+    let address = SocketAddr::new(host, port);
+    let response = server_info::request(address, &address.to_string(), &token, Some(true))
+        .map_err(|err| format!("バックグラウンドを終了できませんでした。 {err}"))?;
+    if response["stopped_background"] != true {
+        return Err("バックグラウンドを終了できませんでした。".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn desktop_action(
+    window: WebviewWindow,
+    state: tauri::State<'_, Arc<LaunchState>>,
+    action: String,
+) -> Result<(), String> {
+    let url = window.url().map_err(|err| err.to_string())?;
+    let server_url = state
+        .server
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|server| server.url.clone());
+    let on_server = server_url
+        .as_ref()
+        .is_some_and(|server| is_server_origin(&url, server));
+    if window.label() != "main" || !(on_server || is_bundled(&url)) {
+        return Err("このページからウィンドウを操作できません。".into());
+    }
+
+    match action.as_str() {
+        "minimize" => window.minimize(),
+        "toggle_maximize" => {
+            if window.is_maximized().map_err(|err| err.to_string())? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
+        "start_dragging" => window.start_dragging(),
+        "close_keep_background" => {
+            if on_server {
+                if let Some(child) = state
+                    .server
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .and_then(|server| server._child.as_mut())
+                {
+                    child
+                        .detach()
+                        .map_err(|err| format!("バックグラウンドで継続できませんでした。 {err}"))?;
+                }
+            }
+            state.close_confirmed.store(true, Ordering::Release);
+            window.close()
+        }
+        "close_stop_all" if on_server => {
+            let shutdown_window = window.clone();
+            let server_url = server_url.unwrap();
+            tauri::async_runtime::spawn_blocking(move || {
+                stop_server(&shutdown_window, &server_url)
+            })
+            .await
+            .map_err(|err| err.to_string())??;
+            state.close_confirmed.store(true, Ordering::Release);
+            window.close()
+        }
+        _ => return Err("未対応のウィンドウ操作です。".into()),
+    }
+    .map_err(|err| err.to_string())
+}
+
 fn main() {
     let state = Arc::new(LaunchState::default());
     let app_state = Arc::clone(&state);
     let args = Mutex::new(Some(parse_args()));
     let app = tauri::Builder::default()
+        .manage(Arc::clone(&state))
+        .invoke_handler(tauri::generate_handler![desktop_action])
         .setup(move |app| {
             let navigation_state = Arc::clone(&app_state);
             let popup_state = Arc::clone(&app_state);
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            let event_state = Arc::clone(&app_state);
+            let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .initialization_script(include_str!("desktop.js"))
                 .on_navigation(move |url| {
                     is_bundled(url)
                         || navigation_state
@@ -493,6 +645,18 @@ fn main() {
                     }
                 })
                 .build()?;
+            let event_window = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if !event_state.close_confirmed.load(Ordering::Acquire) {
+                        api.prevent_close();
+                        let _ = event_window.eval(
+                            "if (window.__gyumuRequestClose) window.__gyumuRequestClose(); \
+                             else window.__GYUMU_DESKTOP__.close(false).catch(console.error);",
+                        );
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -683,5 +847,89 @@ mod tests {
         assert!(child.process.try_wait().unwrap().is_none());
         let status = child.stop().unwrap();
         assert_eq!(child.process.try_wait().unwrap(), Some(status));
+    }
+
+    #[test]
+    fn managed_child_can_outlive_its_owner() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new(env::var_os("ComSpec").unwrap());
+            command.args(["/d", "/c", "set /p value=ready && echo alive"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", "printf ready; read value; printf 'alive\\n'"]);
+            command
+        };
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = ManagedChild::spawn(&mut command).unwrap();
+        let mut input = child.process.stdin.take().unwrap();
+        let mut output = child.process.stdout.take().unwrap();
+        let mut ready = [0; 5];
+        output.read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"ready");
+        child.detach().unwrap();
+        drop(child);
+        {
+            use std::io::Write;
+            input.write_all(b"exit\r\n").unwrap();
+        }
+        drop(input);
+        let mut response = String::new();
+        output.read_to_string(&mut response).unwrap();
+        assert_eq!(response.trim(), "alive");
+    }
+
+    #[test]
+    fn reconnect_checks_project_token_and_health_pid() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let dir = env::temp_dir().join(format!("gyumu-ui-probe-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let project = dir.canonicalize().unwrap();
+        let descriptor = server_info::descriptor_path(&dir, &project);
+        assert!(reconnect(&project, &dir).is_none());
+
+        for accepted in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let url = server_info::server_url(address, "startup-token");
+            let value = serde_json::json!({
+                "pid": 123, "host": address.ip(), "port": address.port(),
+                "url": url, "token": "startup-token", "project_root": project,
+            });
+            fs::write(&descriptor, value.to_string()).unwrap();
+            let responder = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "GET /api/health HTTP/1.1");
+                assert!(lines
+                    .map(|line| line.unwrap())
+                    .take_while(|line| !line.is_empty())
+                    .any(|line| line == "X-GYUMU-Token: startup-token"));
+                let pid = if accepted { 123 } else { 456 };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{{\"ok\":true,\"pid\":{pid}}}"
+                )
+                .unwrap();
+            });
+            let reconnected = reconnect(&project, &dir);
+            responder.join().unwrap();
+            if accepted {
+                let server = reconnected.unwrap();
+                assert!(server.reconnected && server._child.is_none());
+                assert_eq!(server.url.as_str(), url);
+            } else {
+                assert!(reconnected.is_none());
+            }
+        }
+        fs::write(&descriptor, b"{\"url\":\"http://192.0.2.1/\"}").unwrap();
+        assert!(reconnect(&project, &dir).is_none());
+        fs::remove_file(descriptor).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

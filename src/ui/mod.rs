@@ -1,11 +1,17 @@
 mod pty_hub;
+mod pty_tmux;
+mod server_info;
+mod shells;
+pub(crate) use pty_hub::osc7501_capabilities;
+pub(crate) use pty_tmux::send_osc_reply;
 mod settings;
 mod shutdown;
 mod ws;
 
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -90,6 +96,7 @@ pub(crate) fn serve(
     host: &str,
     port: u16,
     open: bool,
+    ephemeral: bool,
 ) -> Result<()> {
     let address = if host.eq_ignore_ascii_case("localhost") {
         IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -106,13 +113,16 @@ pub(crate) fn serve(
     };
     let listener = TcpListener::bind((address, port))?;
     listener.set_nonblocking(true)?;
-    let authority = listener.local_addr()?.to_string();
+    let local_addr = listener.local_addr()?;
+    let authority = local_addr.to_string();
     let origin = format!(
         "http://{}",
         authority.strip_suffix(":80").unwrap_or(&authority)
     );
     let shutdown = shutdown::install()?;
-    let settings = Arc::new(Mutex::new(Settings::new(project_root, data_dir)?));
+    let settings = Settings::new(project_root, data_dir)?;
+    let _server_lock = ServerDescriptor::lock(&settings)?;
+    let settings = Arc::new(Mutex::new(settings));
     let pty_hub = Arc::new(pty_hub::PortablePtyHub::new(Arc::clone(&settings)));
     let hub = Arc::new(WsHub::new(pty_hub.clone()));
     pty_hub.bind_hub(Arc::downgrade(&hub));
@@ -122,13 +132,17 @@ pub(crate) fn serve(
     if shutdown.requested() {
         return Ok(());
     }
-    let url = format!("http://{authority}/?token={token}");
+    let url = server_info::server_url(local_addr, &token);
+    let descriptor = {
+        let settings = settings.lock().unwrap();
+        ServerDescriptor::publish(&settings, &url, &token, local_addr)?
+    };
     println!("{url}");
     io::stdout().flush()?;
     if open && open_browser(&url).is_err() {
         eprintln!("Could not open a browser. Open the displayed URL.");
     }
-    thread::scope(|scope| {
+    let result = thread::scope(|scope| {
         let result = loop {
             if shutdown.requested() {
                 break Ok(());
@@ -143,6 +157,7 @@ pub(crate) fn serve(
                         hub.as_ref(),
                         pty_hub.as_ref(),
                     );
+                    let descriptor = &descriptor;
                     scope.spawn(move || {
                         if stream.set_nonblocking(false).is_ok()
                             && stream.set_write_timeout(Some(READ_TIMEOUT)).is_ok()
@@ -155,6 +170,8 @@ pub(crate) fn serve(
                                 settings,
                                 hub,
                                 pty_hub,
+                                descriptor,
+                                ephemeral,
                             ) {
                                 Ok(Some(response)) | Err(response) => {
                                     let _ = response.write(&mut stream);
@@ -174,9 +191,110 @@ pub(crate) fn serve(
                 }
             }
         };
-        pty_hub.shutdown_all();
+        hub.disconnect_all();
         result
-    })
+    });
+    pty_hub.shutdown_all();
+    result
+}
+
+struct ServerDescriptor {
+    path: PathBuf,
+    token: String,
+}
+
+impl ServerDescriptor {
+    fn lock(settings: &Settings) -> Result<fs::File> {
+        let path =
+            server_info::descriptor_path(&settings.data, &settings.project).with_extension("lock");
+        // Keep the lock file so all server processes lock the same inode.
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(fs::TryLockError::WouldBlock) => Err(GyumuError::Conflict(
+                "A GYUMU UI server is already running for this project.".into(),
+            )),
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    fn publish(
+        settings: &Settings,
+        url: &str,
+        token: &str,
+        address: std::net::SocketAddr,
+    ) -> Result<Self> {
+        let path = server_info::descriptor_path(&settings.data, &settings.project);
+        let temporary = settings
+            .data
+            .join(format!(".gyumu-ui-{}.tmp", Uuid::new_v4()));
+        let value = json!({
+            "pid": std::process::id(), "url": url, "host": address.ip().to_string(),
+            "port": address.port(), "token": token, "project_root": settings.project,
+        });
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let result = (|| -> io::Result<()> {
+            let mut file = options.open(&temporary)?;
+            file.write_all(value.to_string().as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, &path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result?;
+        Ok(Self {
+            path,
+            token: token.into(),
+        })
+    }
+
+    fn remove(&self) {
+        if fs::read(&self.path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|value| value["token"] == self.token)
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl Drop for ServerDescriptor {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+pub(crate) fn stop(project: &Path, data: Option<&Path>) -> Result<()> {
+    let project = project.canonicalize()?;
+    let data = crate::core::config::DataPaths::user_data_root(data)?;
+    let server = server_info::ServerInfo::read(&data, &project)?;
+    if !server.healthy() {
+        return Err(GyumuError::NotFound("Running GYUMU UI server.".into()));
+    }
+    let result = server_info::request(
+        server.address,
+        &server.address.to_string(),
+        &server.token,
+        Some(true),
+    )?;
+    if result["stopped_background"] != true {
+        return Err(io::Error::other("GYUMU UI server did not stop background sessions.").into());
+    }
+    Ok(())
 }
 
 fn open_browser(url: &str) -> io::Result<()> {
@@ -283,6 +401,8 @@ fn handle(
     settings: &Mutex<Settings>,
     hub: &WsHub,
     pty_hub: &pty_hub::PortablePtyHub,
+    descriptor: &ServerDescriptor,
+    ephemeral: bool,
 ) -> std::result::Result<Option<Response>, Response> {
     let bad = || Response::error("400 Bad Request", "Invalid HTTP request.");
     let forbidden = || Response::error("403 Forbidden", "Same-origin access required.");
@@ -444,8 +564,9 @@ fn handle(
     let has_json = matches!(method, "POST" | "PUT")
         && !(method == "POST"
             && length == 0
-            && ((path.starts_with("/api/bodies/")
-                && (path.ends_with("/stop") || path.ends_with("/rebirth")))
+            && (path.starts_with("/api/machines/") && path.ends_with("/stop")
+                || (path.starts_with("/api/bodies/")
+                    && (path.ends_with("/stop") || path.ends_with("/rebirth")))
                 || (path.starts_with("/api/teams/") && path.ends_with("/generation"))));
     if has_json
         && content_type
@@ -501,11 +622,63 @@ fn handle(
     } else {
         Value::Null
     };
+    match (method.as_str(), path.as_str()) {
+        ("GET", "/api/shells") => return Ok(Some(Response::json("200 OK", pty_hub.shells()))),
+        ("GET", "/api/health") => {
+            let (active, tmux) = pty_hub.counts();
+            let ok = !shutdown::Shutdown.requested();
+            return Ok(Some(Response::json(
+                if ok {
+                    "200 OK"
+                } else {
+                    "503 Service Unavailable"
+                },
+                json!({
+                    "ok": ok, "pid": std::process::id(), "active_sessions": active,
+                    "tmux_sessions": tmux, "version": GYUMU_VERSION,
+                }),
+            )));
+        }
+        ("POST", "/api/shutdown") => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct ShutdownRequest {
+                stop_background: bool,
+            }
+            let request: ShutdownRequest = serde_json::from_value(body).map_err(|_| bad())?;
+            if request.stop_background || ephemeral {
+                let settings = settings.lock().unwrap();
+                if request.stop_background {
+                    pty_hub.stop_background().map_err(error_response)?;
+                }
+                shutdown::Shutdown.stop();
+                drop(settings);
+                hub.disconnect_all();
+                pty_hub.shutdown_all();
+                descriptor.remove();
+            } else {
+                hub.disconnect_all();
+            }
+            let result = if request.stop_background {
+                json!({"ok": true, "stopped_background": true})
+            } else {
+                json!({"ok": true, "stopped_background": false, "kept_background": true})
+            };
+            return Ok(Some(Response::json("200 OK", result)));
+        }
+        _ => {}
+    }
     let settings = settings.lock().unwrap();
+    if changes && shutdown::Shutdown.requested() {
+        return Err(Response::error(
+            "503 Service Unavailable",
+            "Server is stopping.",
+        ));
+    }
     let mut retired = Vec::new();
     let mut value = settings
         .route(&method, &path, body, |target, message| {
-            if target == crate::profile::SECRETARY_ID
+            if (target == crate::profile::SECRETARY_ID || pty_hub.has_tmux_target(target))
                 && let Err(error) = pty_hub.ensure_running(&settings, target, &mut retired)
             {
                 tracing::warn!("Could not start secretary PTY: {error}");
@@ -518,28 +691,29 @@ fn handle(
         let secretary_edit = method == "PUT" && path == "/api/secretary";
         let persona_changed = secretary_edit && value["persona_changed"] == true;
         let workdir_changed = method == "PUT" && value["workdir_changed"] == true;
-        if let Ok(mut live) = settings.live_pty_targets() {
-            if persona_changed || (secretary_edit && workdir_changed) {
-                live.remove(crate::profile::SECRETARY_ID);
-            }
-            if workdir_changed && path.starts_with("/api/teams/") {
-                for key in ["bodies", "machines"] {
-                    if let Some(items) = value[key].as_array() {
-                        for id in items.iter().filter_map(|item| item["id"].as_str()) {
-                            live.remove(id);
-                        }
+        let shell_changed = method == "PUT" && value["shell_changed"] == true;
+        let mut live = settings.live_pty_targets().map_err(error_response)?;
+        if secretary_edit && (persona_changed || workdir_changed || shell_changed) {
+            live.remove(crate::profile::SECRETARY_ID);
+        }
+        if (workdir_changed || shell_changed) && path.starts_with("/api/teams/") {
+            for key in ["bodies", "machines"] {
+                for item in value[key].as_array().into_iter().flatten() {
+                    if (workdir_changed || item["shell"].is_null())
+                        && let Some(id) = item["id"].as_str()
+                    {
+                        live.remove(id);
                     }
                 }
             }
-            if method == "POST"
-                && path.ends_with("/generation")
-                && let Some(id) = value["id"].as_str()
-            {
-                live.remove(id);
-            }
-            retired.extend(pty_hub.remove_stopped(&live));
         }
-        if persona_changed && !workdir_changed {
+        if (path.ends_with("/generation") || path.ends_with("/rebirth") || shell_changed)
+            && let Some(id) = value["id"].as_str()
+        {
+            live.remove(id);
+        }
+        retired.extend(pty_hub.remove_stopped(&live).map_err(error_response)?);
+        if persona_changed && !workdir_changed && !shell_changed {
             let started =
                 pty_hub.ensure_running(&settings, crate::profile::SECRETARY_ID, &mut retired);
             if let Err(error) = &started {
@@ -550,12 +724,18 @@ fn handle(
             value["started"] = json!(started.is_ok());
         }
         if method == "PUT"
-            && path.starts_with("/api/teams/")
             && let Some(fields) = value.as_object_mut()
         {
-            fields.remove("workdir_changed");
+            fields.remove("shell_changed");
+            if path.starts_with("/api/teams/") {
+                fields.remove("workdir_changed");
+            }
         }
         hub.changed(&method, &path);
+    }
+    if method == "GET" && path == "/api/workspace" {
+        value["tmux_targets"] = json!(pty_hub.persistent_targets());
+        value["running_targets"] = json!(pty_hub.running_targets());
     }
     drop(settings);
     for session in retired {

@@ -6,6 +6,7 @@ use std::thread;
 
 pub struct ManagedChild {
     pub process: Child,
+    detached: bool,
     #[cfg(windows)]
     job: Option<windows::Job>,
 }
@@ -16,6 +17,7 @@ impl ManagedChild {
         let job = windows::Job::prepare(command)?;
         let child = Self {
             process: command.spawn()?,
+            detached: false,
             #[cfg(windows)]
             job: Some(job),
         };
@@ -26,6 +28,16 @@ impl ManagedChild {
             .unwrap()
             .attach_and_resume(&child.process)?;
         Ok(child)
+    }
+
+    pub fn detach(&mut self) -> io::Result<()> {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.set_limits(0)?;
+            drop(self.job.take());
+        }
+        self.detached = true;
+        Ok(())
     }
 
     pub fn stop(&mut self) -> io::Result<ExitStatus> {
@@ -49,7 +61,9 @@ impl ManagedChild {
 
 impl Drop for ManagedChild {
     fn drop(&mut self) {
-        let _ = self.stop();
+        if !self.detached {
+            let _ = self.stop();
+        }
     }
 }
 
@@ -211,16 +225,27 @@ mod windows {
                 return Err(win32_error("CreateJobObjectW"));
             }
             let job = Self(unsafe { OwnedHandle::from_raw_handle(handle) });
+            job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+
+            // A debuggee is killed when its debugger exits. This covers the interval
+            // from process creation to job assignment while the CLI remains suspended.
+            command.creation_flags(
+                CREATE_NO_WINDOW | CREATE_SUSPENDED | DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS,
+            );
+            Ok(job)
+        }
+
+        pub fn set_limits(&self, limit_flags: u32) -> io::Result<()> {
             let limits = ExtendedLimitInformation {
                 basic_limit_information: BasicLimitInformation {
-                    limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    limit_flags,
                     ..Default::default()
                 },
                 ..Default::default()
             };
             if unsafe {
                 SetInformationJobObject(
-                    job.0.as_raw_handle(),
+                    self.0.as_raw_handle(),
                     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
                     ptr::from_ref(&limits).cast(),
                     size_of_val(&limits) as u32,
@@ -230,12 +255,7 @@ mod windows {
                 return Err(win32_error("SetInformationJobObject"));
             }
 
-            // A debuggee is killed when its debugger exits. This covers the interval
-            // from process creation to job assignment while the CLI remains suspended.
-            command.creation_flags(
-                CREATE_NO_WINDOW | CREATE_SUSPENDED | DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS,
-            );
-            Ok(job)
+            Ok(())
         }
 
         pub fn attach_and_resume(&self, child: &Child) -> io::Result<()> {
@@ -330,6 +350,7 @@ mod windows {
             super::ManagedChild {
                 process: command.spawn().unwrap(),
                 job: Some(job),
+                detached: false,
             }
         })
         .join()

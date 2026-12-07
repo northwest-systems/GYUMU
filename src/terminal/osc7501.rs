@@ -166,13 +166,25 @@ pub fn wrap_tmux_passthrough(raw: &[u8]) -> Vec<u8> {
 }
 
 /// Discover attached outer client TTYs for the target tmux session (falling back to all clients on the socket).
-fn discover_client_ttys(socket: &str, session: &str) -> Vec<String> {
+fn discover_client_ttys(socket: &str, session: &str, exact: bool) -> Vec<String> {
     let mut ttys = BTreeSet::new();
     for args in [
-        vec!["-L", socket, "list-clients", "-t", session, "-F", "#{client_tty}"],
+        vec![
+            "-L",
+            socket,
+            "list-clients",
+            "-t",
+            session,
+            "-F",
+            "#{client_tty}",
+        ],
         vec!["-L", socket, "list-clients", "-F", "#{client_tty}"],
     ] {
-        if let Ok(out) = Command::new("tmux").args(&args).output() {
+        let mut command = Command::new(if cfg!(windows) { "wsl.exe" } else { "tmux" });
+        if cfg!(windows) {
+            command.args(["--", "tmux"]);
+        }
+        if let Ok(out) = command.args(&args).output() {
             if out.status.success() {
                 for line in String::from_utf8_lossy(&out.stdout).lines() {
                     let trimmed = line.trim();
@@ -182,7 +194,7 @@ fn discover_client_ttys(socket: &str, session: &str) -> Vec<String> {
                 }
             }
         }
-        if !ttys.is_empty() {
+        if exact || !ttys.is_empty() {
             break;
         }
     }
@@ -196,6 +208,7 @@ pub fn run_relay(
     session: &str,
     wrap_dcs: bool,
     sink_override: Option<&Path>,
+    reply_pane: Option<&str>,
 ) -> Result<()> {
     let mut stdin = io::stdin().lock();
     let mut extractor = OscBypassExtractor::new();
@@ -212,6 +225,14 @@ pub fn run_relay(
         }
 
         for seq in seqs {
+            if let Some(pane) = reply_pane
+                && let Ok(sequence) = std::str::from_utf8(&seq)
+                && let Some(reply) = crate::ui::osc7501_capabilities(sequence)
+            {
+                let program = Path::new(if cfg!(windows) { "wsl.exe" } else { "tmux" });
+                let _ = crate::ui::send_osc_reply(program, socket, pane, reply.as_bytes());
+                continue;
+            }
             let payload = if wrap_dcs {
                 wrap_tmux_passthrough(&seq)
             } else {
@@ -225,8 +246,20 @@ pub fn run_relay(
                 }
             }
 
-            for tty in discover_client_ttys(socket, session) {
-                if let Ok(mut f) = OpenOptions::new().write(true).open(&tty) {
+            for tty in discover_client_ttys(socket, session, reply_pane.is_some()) {
+                if cfg!(windows) && reply_pane.is_some() {
+                    let quoted = crate::terminal::tmux::shell_quote(&tty);
+                    let bytes: String =
+                        payload.iter().map(|byte| format!("\\{byte:03o}")).collect();
+                    let _ = Command::new("wsl.exe")
+                        .args([
+                            "--",
+                            "sh",
+                            "-c",
+                            &format!("printf '%b' '{bytes}' > {quoted}"),
+                        ])
+                        .output();
+                } else if let Ok(mut f) = OpenOptions::new().write(true).open(&tty) {
                     let _ = f.write_all(&payload);
                     let _ = f.flush();
                 }
@@ -285,6 +318,9 @@ mod tests {
     fn wraps_tmux_dcs_passthrough_correctly() {
         let raw = b"\x1b]7577;state=idle\x1b\\";
         let wrapped = wrap_tmux_passthrough(raw);
-        assert_eq!(wrapped, b"\x1bPtmux;\x1b\x1b]7577;state=idle\x1b\x1b\\\x1b\\");
+        assert_eq!(
+            wrapped,
+            b"\x1bPtmux;\x1b\x1b]7577;state=idle\x1b\x1b\\\x1b\\"
+        );
     }
 }

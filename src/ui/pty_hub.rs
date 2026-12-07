@@ -17,7 +17,9 @@ use crate::core::error::{GyumuError, Result};
 use crate::terminal::osc7501::OscBypassExtractor;
 
 use super::BASE64;
+use super::pty_tmux::PtyTmux;
 use super::settings::{SessionStatus, Settings, display_text};
+use super::shells::{self, Shell};
 use super::ws::WsHub;
 
 const RING_LIMIT: usize = 64 * 1024;
@@ -26,6 +28,7 @@ const RING_LIMIT: usize = 64 * 1024;
 pub(super) struct PtyLaunchSpec {
     pub(super) workdir: PathBuf,
     pub(super) command: PtyCommand,
+    pub(super) shell: Option<String>,
     pub(super) env: BTreeMap<String, String>,
 }
 
@@ -113,15 +116,69 @@ pub(super) struct PortablePtyHub {
     settings: Arc<Mutex<Settings>>,
     hub: Mutex<Weak<WsHub>>,
     sessions: Mutex<HashMap<String, LivePtySession>>,
+    tmux: Option<PtyTmux>,
+    tmux_targets: Mutex<HashSet<String>>,
+    shells: Vec<Shell>,
 }
 
 impl PortablePtyHub {
     pub(super) fn new(settings: Arc<Mutex<Settings>>) -> Self {
+        let tmux = PtyTmux::detect(&settings.lock().unwrap().project);
+        let targets = tmux
+            .as_ref()
+            .and_then(|backend| backend.targets().ok())
+            .unwrap_or_default();
+        let shells = shells::detect(tmux.is_some());
         Self {
+            tmux,
+            tmux_targets: Mutex::new(targets.into_iter().collect()),
+            shells,
             settings,
             hub: Mutex::new(Weak::new()),
             sessions: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(super) fn shells(&self) -> Value {
+        json!({"default": shells::default_id(&self.shells), "shells": self.shells})
+    }
+
+    pub(super) fn has_tmux_target(&self, target: &str) -> bool {
+        self.tmux_targets.lock().unwrap().contains(target)
+    }
+
+    pub(super) fn persistent_targets(&self) -> Vec<String> {
+        let mut targets: Vec<_> = self.tmux_targets.lock().unwrap().iter().cloned().collect();
+        targets.sort();
+        targets
+    }
+
+    pub(super) fn running_targets(&self) -> HashSet<String> {
+        let native = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.alive.load(Ordering::Acquire))
+            .map(|(target, _)| target.clone())
+            .collect::<HashSet<_>>();
+        let has_persistent = !self.tmux_targets.lock().unwrap().is_empty();
+        if has_persistent
+            && let Some(tmux) = &self.tmux
+            && let Ok(persistent) = tmux.running_targets()
+        {
+            return native.into_iter().chain(persistent).collect();
+        }
+        native
+    }
+
+    pub(super) fn counts(&self) -> (usize, usize) {
+        let sessions = self.sessions.lock().unwrap();
+        let active = sessions
+            .values()
+            .filter(|session| session.alive.load(Ordering::Acquire))
+            .count();
+        (active, self.tmux_targets.lock().unwrap().len())
     }
 
     pub(super) fn bind_hub(&self, hub: Weak<WsHub>) {
@@ -217,14 +274,21 @@ impl PortablePtyHub {
         Ok(())
     }
 
-    pub(super) fn remove_stopped(&self, live_ids: &HashSet<String>) -> Vec<LivePtySession> {
+    pub(super) fn remove_stopped(&self, live_ids: &HashSet<String>) -> Result<Vec<LivePtySession>> {
         let mut sessions = self.sessions.lock().unwrap();
+        let mut persistent = self.tmux_targets.lock().unwrap();
+        if let Some(tmux) = &self.tmux {
+            for target in persistent.clone().difference(live_ids) {
+                tmux.stop(target)?;
+                persistent.remove(target);
+            }
+        }
         let stopped: Vec<_> = sessions
             .keys()
             .filter(|target| !live_ids.contains(*target))
             .cloned()
             .collect();
-        stopped
+        Ok(stopped
             .into_iter()
             .filter_map(|target| {
                 let session = sessions.remove(&target)?;
@@ -241,7 +305,15 @@ impl PortablePtyHub {
                 session.stop();
                 Some(session)
             })
-            .collect()
+            .collect())
+    }
+
+    pub(super) fn stop_background(&self) -> Result<()> {
+        if let Some(tmux) = &self.tmux {
+            tmux.stop_all()?;
+            self.tmux_targets.lock().unwrap().clear();
+        }
+        Ok(())
     }
 
     pub(super) fn shutdown_all(&self) {
@@ -265,14 +337,33 @@ impl PortablePtyHub {
             })
             .map_err(|err| pty_error(&err))?;
 
-        let mut cmd = match spec.command {
-            PtyCommand::Shell(command) => build_shell_command(command.as_deref()),
-            PtyCommand::Program { program, args } => build_program_command(&program, &args)?,
+        let shell_id = spec
+            .shell
+            .as_deref()
+            .unwrap_or_else(|| shells::default_id(&self.shells));
+        let shell = self
+            .shells
+            .iter()
+            .find(|shell| shell.id == shell_id)
+            .ok_or_else(|| {
+                GyumuError::InvalidArgument(format!(
+                    "Shell '{shell_id}' is unavailable on this host."
+                ))
+            })?;
+        let tmux = self.tmux.as_ref().filter(|_| shell.persistent_tmux);
+        let (mut cmd, gate) = if let Some(tmux) = tmux {
+            let (command, gate) = tmux.setup_attach(target, &spec, posix_launch(&spec, shell))?;
+            self.tmux_targets.lock().unwrap().insert(target.into());
+            (command, gate)
+        } else {
+            (native_launch(&spec, shell)?, None)
         };
         cmd.cwd(strip_windows_verbatim(&spec.workdir));
         cmd.env("TERM", "xterm-256color");
-        for (key, value) in &spec.env {
-            cmd.env(key, value);
+        if tmux.is_none() && shell.id != "wsl" {
+            for (key, value) in &spec.env {
+                cmd.env(key, value);
+            }
         }
         cmd.env_remove("GYUMU_LEASE_TOKEN");
 
@@ -299,11 +390,17 @@ impl PortablePtyHub {
         let (reply, replies) = mpsc::channel::<String>();
         let (stop, stopped) = mpsc::channel();
 
+        let reply_tmux = tmux.cloned();
+        let reply_target = target.to_owned();
         let writer_alive = Arc::clone(&alive);
         let writer_ready = Arc::clone(&ready);
         let writer_thread = thread::spawn(move || {
             while writer_alive.load(Ordering::Acquire) {
                 while let Ok(reply) = replies.try_recv() {
+                    if let Some(tmux) = &reply_tmux {
+                        tmux.reply(&reply_target, reply.as_bytes());
+                        continue;
+                    }
                     #[cfg(windows)]
                     let reply = conpty_literal_input(&reply);
                     write_pty(&mut pty_writer, reply.as_bytes(), &writer_alive, None);
@@ -443,6 +540,7 @@ impl PortablePtyHub {
         let worker_alive = Arc::clone(&alive);
         let worker_output = Arc::clone(&output);
         let accept_worker_events = Arc::clone(&accept_events);
+        let target_for_launch = target.to_owned();
         let target = target.to_owned();
         let worker = thread::spawn(move || {
             loop {
@@ -487,6 +585,9 @@ impl PortablePtyHub {
                 }
             }
         });
+        if let Some((tmux, gate)) = tmux.zip(gate) {
+            tmux.release_start(&target_for_launch, &gate);
+        }
         Ok(LivePtySession {
             master,
             writer,
@@ -676,24 +777,8 @@ fn build_program_command(program: &str, args: &[String]) -> Result<CommandBuilde
             command.args(args);
             return Ok(command);
         }
-        let command_interpreter = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .map_or_else(
-                || PathBuf::from("cmd.exe"),
-                |root| root.join("System32").join("cmd.exe"),
-            );
-        let mut command = CommandBuilder::new(command_interpreter);
-        command.args(["/D", "/V:ON", "/C", "!GYUMU_PTY_WRAPPER!"]);
-        let mut invocation = quote_windows_arg(program)?;
-        // npm-style wrappers forward %*. Expand each value only after cmd has parsed
-        // the wrapper's command line, so context text cannot become shell syntax.
-        for (index, arg) in args.iter().enumerate() {
-            let key = format!("GYUMU_PTY_ARG_{index}");
-            command.env(&key, quote_windows_arg(arg)?);
-            invocation.push_str(&format!(" !{key}!"));
-        }
-        command.env("GYUMU_PTY_WRAPPER", invocation);
-        return Ok(command);
+        let interpreter = shells::executable("cmd.exe").unwrap_or_else(|| PathBuf::from("cmd.exe"));
+        return cmd_program(&interpreter, program, args);
     }
     if program.contains('\0') || args.iter().any(|arg| arg.contains('\0')) {
         return Err(GyumuError::InvalidArgument(
@@ -702,6 +787,25 @@ fn build_program_command(program: &str, args: &[String]) -> Result<CommandBuilde
     }
     let mut command = CommandBuilder::new(program);
     command.args(args);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn cmd_program(
+    interpreter: &std::path::Path,
+    program: &str,
+    args: &[String],
+) -> Result<CommandBuilder> {
+    let mut command = CommandBuilder::new(interpreter);
+    command.args(["/D", "/V:ON", "/C", "!GYUMU_PTY_WRAPPER!"]);
+    let mut invocation = quote_windows_arg(program)?;
+    // Expand each value after cmd has parsed the wrapper's command line.
+    for (index, arg) in args.iter().enumerate() {
+        let key = format!("GYUMU_PTY_ARG_{index}");
+        command.env(&key, quote_windows_arg(arg)?);
+        invocation.push_str(&format!(" !{key}!"));
+    }
+    command.env("GYUMU_PTY_WRAPPER", invocation);
     Ok(command)
 }
 
@@ -769,35 +873,111 @@ fn quote_windows_arg(arg: &str) -> Result<String> {
     Ok(quoted)
 }
 
-fn build_shell_command(command: Option<&str>) -> CommandBuilder {
-    let trimmed = command.map(str::trim).filter(|value| !value.is_empty());
-    if cfg!(windows) {
-        let mut cmd = CommandBuilder::new("cmd.exe");
-        match trimmed {
-            Some(line) => {
-                cmd.arg("/Q");
-                cmd.arg("/K");
-                cmd.arg(format!("chcp 65001>nul & {line}"));
-            }
-            None => {
-                cmd.arg("/Q");
-                cmd.arg("/K");
-                cmd.arg("chcp 65001>nul");
+fn posix_launch(spec: &PtyLaunchSpec, shell: &Shell) -> String {
+    use crate::terminal::tmux::shell_quote;
+    match &spec.command {
+        PtyCommand::Shell(line) if shell.id == "wsl" => {
+            shells::wsl_shell_line(line.as_deref().filter(|line| !line.trim().is_empty()))
+        }
+        PtyCommand::Shell(line) => {
+            let cmd = shells::shell_command(shell, line.as_deref());
+            let argv = cmd
+                .get_argv()
+                .iter()
+                .map(|arg| shell_quote(&arg.to_string_lossy()));
+            format!("exec {}", argv.collect::<Vec<_>>().join(" "))
+        }
+        PtyCommand::Program { program, args } => {
+            let argv = std::iter::once(program)
+                .chain(args)
+                .map(|arg| {
+                    let path = (shell.id == "wsl")
+                        .then(|| shells::windows_to_wsl(arg))
+                        .flatten();
+                    shell_quote(path.as_deref().unwrap_or(arg))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if shell.id == "wsl" {
+                shells::wsl_shell_line(Some(&format!("exec {argv}")))
+            } else if spec.shell.is_some() {
+                format!(
+                    "exec {} -lc {}",
+                    shell_quote(&shell.program.to_string_lossy()),
+                    shell_quote(&format!("exec {argv}"))
+                )
+            } else {
+                format!("exec {argv}")
             }
         }
-        cmd
-    } else {
-        let mut cmd = CommandBuilder::new("/bin/sh");
-        match trimmed {
-            Some(line) => {
-                cmd.arg("-lc");
-                cmd.arg(line);
-            }
-            None => {
-                cmd.arg("-i");
+    }
+}
+
+fn native_launch(spec: &PtyLaunchSpec, shell: &Shell) -> Result<CommandBuilder> {
+    if shell.id == "wsl" {
+        use crate::terminal::tmux::shell_quote;
+        let workdir = shells::windows_to_wsl(&spec.workdir.to_string_lossy()).ok_or_else(|| {
+            GyumuError::InvalidArgument("WSL requires a drive-mounted Windows path.".into())
+        })?;
+        let line = posix_launch(spec, shell);
+        let mut cmd = CommandBuilder::new(&shell.program);
+        cmd.args(["--cd", &workdir, "--", "sh", "-c"]);
+        let env = spec
+            .env
+            .iter()
+            .filter(|(key, _)| key.as_str() != "PATH")
+            .map(|(key, value)| {
+                let path = key
+                    .starts_with("GYUMU_")
+                    .then(|| shells::windows_to_wsl(value))
+                    .flatten();
+                shell_quote(&format!("{key}={}", path.as_deref().unwrap_or(value)))
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        cmd.arg(format!("exec env {env} sh -c {}", shell_quote(&line)));
+        return Ok(cmd);
+    }
+    match &spec.command {
+        PtyCommand::Shell(line) => Ok(shells::shell_command(shell, line.as_deref())),
+        PtyCommand::Program { .. } if cfg!(unix) && spec.shell.is_some() => {
+            let mut cmd = CommandBuilder::new("/bin/sh");
+            cmd.args(["-c", &posix_launch(spec, shell)]);
+            Ok(cmd)
+        }
+        #[cfg(windows)]
+        PtyCommand::Program { program, args } if shell.id == "cmd" && spec.shell.is_some() => {
+            let path = std::path::Path::new(program);
+            if let Some((node, entry)) = npm_shim_entry(path) {
+                let mut argv = Vec::with_capacity(args.len() + 1);
+                argv.push(entry.to_string_lossy().into_owned());
+                argv.extend_from_slice(args);
+                cmd_program(&shell.program, &node.to_string_lossy(), &argv)
+            } else {
+                cmd_program(&shell.program, program, args)
             }
         }
-        cmd
+        PtyCommand::Program { program, args }
+            if spec.shell.is_some() && matches!(shell.id, "pwsh" | "powershell") =>
+        {
+            let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+            let arguments = args
+                .iter()
+                .map(|arg| quote(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let script = format!("& {} {arguments}; exit $LASTEXITCODE", quote(program));
+            let encoded = super::encode_base64(
+                &script
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            let mut cmd = CommandBuilder::new(&shell.program);
+            cmd.args(["-NoLogo", "-EncodedCommand", &encoded]);
+            Ok(cmd)
+        }
+        PtyCommand::Program { program, args } => build_program_command(program, args),
     }
 }
 
@@ -815,16 +995,23 @@ fn osc_bypass_payload(seq: &str) -> Option<(&'static str, &str)> {
     }
 }
 
-fn queue_osc7501_reply(writer: &mpsc::Sender<String>, seq: &str) -> bool {
+pub(crate) fn osc7501_capabilities(seq: &str) -> Option<String> {
     if osc_bypass_payload(seq) != Some(("osc7501", "?")) {
-        return false;
+        return None;
     }
     let terminator = if seq.ends_with('\x07') {
         "\x07"
     } else {
         "\x1b\\"
     };
-    let _ = writer.send(format!("{OSC_7501_CAPABILITIES}{terminator}"));
+    Some(format!("{OSC_7501_CAPABILITIES}{terminator}"))
+}
+
+fn queue_osc7501_reply(writer: &mpsc::Sender<String>, seq: &str) -> bool {
+    let Some(reply) = osc7501_capabilities(seq) else {
+        return false;
+    };
+    let _ = writer.send(reply);
     true
 }
 

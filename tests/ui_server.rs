@@ -1523,7 +1523,9 @@ impl Server {
             .envs(env.iter().copied())
             .stdout(Stdio::piped());
         if !enable_tmux {
-            command.env("PATH", provider_path.unwrap_or_default());
+            command
+                .env("GYUMU_UI_NO_TMUX", "1")
+                .env("PATH", provider_path.unwrap_or_default());
         }
         let child = command.spawn().unwrap();
         let mut server = Self {
@@ -1536,7 +1538,12 @@ impl Server {
             data,
             tmux_socket: enable_tmux.then(|| format!("gyumu-{project_id}")),
         };
-        let stdout = server.child.stdout.take().unwrap();
+        server.read_startup();
+        server
+    }
+
+    fn read_startup(&mut self) {
+        let stdout = self.child.stdout.take().unwrap();
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
             let mut line = String::new();
@@ -1551,13 +1558,12 @@ impl Server {
             .unwrap();
         let (origin, token) = line.trim().split_once("/?token=").unwrap();
         assert_eq!(hex::decode(token).unwrap().len(), 32);
-        server.origin = origin.to_owned();
-        server.token = token.to_owned();
-        server.authority = server.origin.strip_prefix("http://").unwrap().to_owned();
-        let address: std::net::SocketAddr = server.authority.parse().unwrap();
+        self.origin = origin.to_owned();
+        self.token = token.to_owned();
+        self.authority = self.origin.strip_prefix("http://").unwrap().to_owned();
+        let address: std::net::SocketAddr = self.authority.parse().unwrap();
         assert_eq!(address.ip().to_string(), "127.0.0.1");
         assert_ne!(address.port(), 0);
-        server
     }
 
     fn mock_body(&self, team_path: &str) -> Value {
@@ -1655,6 +1661,345 @@ impl Drop for Server {
                 .output();
         }
     }
+}
+
+#[test]
+fn shell_selection_validates_and_round_trips_every_target() {
+    let server = Server::start();
+    let catalog = server.ok("GET", "/api/shells", None);
+    let shells = catalog["shells"].as_array().unwrap();
+    assert!(shells.iter().any(|shell| shell["id"] == catalog["default"]));
+    let selected = catalog["default"].as_str().unwrap();
+    assert!(shells.iter().all(|shell| shell["persistent_tmux"] == false));
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({"name": "Shells", "shell": selected})),
+    );
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    assert_eq!(team["shell"], selected);
+    let body = server.mock_body(&team_path);
+    assert!(body["shell"].is_null());
+    let body_path = format!("{team_path}/bodies/{}", body["id"].as_str().unwrap());
+    let machine = server.ok(
+        "POST",
+        &format!("{team_path}/machines"),
+        Some(json!({"name": "Shell test", "shell": selected})),
+    );
+    assert_eq!(machine["shell"], selected);
+    let machine_path = format!("{team_path}/machines/{}", machine["id"].as_str().unwrap());
+
+    for path in [&*team_path, &*body_path, &*machine_path, "/api/secretary"] {
+        assert_eq!(
+            server
+                .call("PUT", path, Some(json!({"shell": "sh; exit"})))
+                .0,
+            400
+        );
+        assert_eq!(
+            server.ok("PUT", path, Some(json!({"shell": selected})))["shell"],
+            selected
+        );
+        assert!(server.ok("PUT", path, Some(json!({"shell": null})))["shell"].is_null());
+    }
+    for (path, body) in [
+        (
+            "/api/teams".to_owned(),
+            json!({"name": "Invalid", "shell": "/bin/sh"}),
+        ),
+        (
+            format!("{team_path}/bodies"),
+            json!({"persona_id": "mock-worker", "shell": " pwsh"}),
+        ),
+        (
+            format!("{team_path}/machines"),
+            json!({"name": "Invalid", "shell": "cmd.exe"}),
+        ),
+    ] {
+        assert_eq!(server.call("POST", &path, Some(body)).0, 400);
+    }
+    let body = server.ok(
+        "POST",
+        &format!("{team_path}/bodies"),
+        Some(json!({"persona_id": "mock-worker", "shell": selected})),
+    );
+    assert_eq!(body["shell"], selected);
+}
+
+#[test]
+fn server_descriptor_and_shutdown_require_auth_and_keep_or_stop_sessions() {
+    let mut server = Server::start();
+    let descriptor = fs::read_dir(&server.data)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension().is_some_and(|ext| ext == "json")
+                && path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("ui-server-")
+        })
+        .expect("saved UI server descriptor");
+    let saved: Value = serde_json::from_slice(&fs::read(&descriptor).unwrap()).unwrap();
+    assert_eq!(saved["pid"], server.child.id());
+    assert_eq!(
+        saved["project_root"],
+        server.project.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        saved["url"],
+        format!("{}/?token={}", server.origin, server.token)
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&descriptor).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    for path in ["/api/health", "/api/shells"] {
+        assert_eq!(
+            server
+                .raw_exchange(&format!(
+                    "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+                    server.authority
+                ))
+                .0,
+            401
+        );
+    }
+    assert_eq!(
+        server
+            .raw_exchange(&format!(
+                "POST /api/shutdown HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\n\r\n",
+                server.authority, server.origin
+            ))
+            .0,
+        401
+    );
+    assert_eq!(
+        server
+            .exchange(
+                "POST",
+                "/api/shutdown",
+                &server.authority,
+                Some("http://localhost:1"),
+                Some(json!({"stop_background": true}))
+            )
+            .0,
+        403
+    );
+    assert_eq!(server.call("POST", "/api/shutdown", Some(json!({}))).0, 400);
+    assert_eq!(
+        server.ok("GET", "/api/health", None)["pid"],
+        server.child.id()
+    );
+
+    let team = server.ok("POST", "/api/teams", Some(json!({"name": "Shutdown"})));
+    let team = team["id"].as_str().unwrap();
+    let body = server.mock_body(&format!("/api/teams/{team}"));
+    let target = body["id"].as_str().unwrap();
+    let mut ws = websocket_client(&server);
+    ws_send(&mut ws, json!({"type": "pty.attach", "target": target}));
+    while ws_read(&mut ws)["type"] != "pty.attached" {}
+    assert_eq!(server.ok("GET", "/api/health", None)["active_sessions"], 1);
+
+    let keep = server.ok(
+        "POST",
+        "/api/shutdown",
+        Some(json!({"stop_background": false})),
+    );
+    assert_eq!(keep["kept_background"], true);
+    assert_eq!(keep["stopped_background"], false);
+    while let Ok(message) = ws.read() {
+        if matches!(message, Message::Close(_)) {
+            break;
+        }
+    }
+    assert!(descriptor.exists());
+    assert_eq!(server.ok("GET", "/api/health", None)["active_sessions"], 1);
+
+    let stop = server.ok(
+        "POST",
+        "/api/shutdown",
+        Some(json!({"stop_background": true})),
+    );
+    assert_eq!(stop["stopped_background"], true);
+    assert!(server.child.wait().unwrap().success());
+    assert!(!descriptor.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ui_tmux_session_persists_across_detach_and_server_restart_until_stopped() {
+    if !Command::new("tmux")
+        .arg("-V")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("tmux unavailable: skipping persistent PTY test");
+        return;
+    }
+    let mut server = Server::start_with_env(true, None, &[("GYUMU_UI_NO_TMUX", "0")]);
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in server
+        .project
+        .canonicalize()
+        .unwrap()
+        .as_os_str()
+        .as_encoded_bytes()
+    {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+    }
+    let socket = format!("gyumu-ui-{hash:016x}");
+    server.tmux_socket = Some(socket.clone());
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({"name": "Persistent", "shell": "sh"})),
+    );
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    let body = server.mock_body(&team_path);
+    let target = body["id"].as_str().unwrap();
+    let session = format!("t-{target}");
+    let tmux = |args: &[&str]| {
+        Command::new("tmux")
+            .args(["-L", &socket])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let pane_pid = || {
+        let output = tmux(&["display-message", "-p", "-t", &session, "#{pane_pid}"]);
+        assert!(output.status.success(), "{:?}", output.stderr);
+        output.stdout
+    };
+    let attach = |server: &Server, target: &str| {
+        let mut ws = websocket_client(server);
+        ws_send(&mut ws, json!({"type": "pty.attach", "target": target}));
+        loop {
+            let event = ws_read(&mut ws);
+            assert_ne!(event["type"], "pty.error", "{event}");
+            if event["type"] == "pty.attached" {
+                break;
+            }
+        }
+        ws
+    };
+    let mut ws = attach(&server, target);
+    let original = pane_pid();
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.input", "data": "osc7501 state=working:app=mock\r"}),
+    );
+    loop {
+        let event = ws_read(&mut ws);
+        if event["type"] == "status.changed" && event["source"] == "osc7501" {
+            assert_eq!(event["status"], "working");
+            break;
+        }
+    }
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.input", "data": "osc7577 persisted-reply\r"}),
+    );
+    while ws_read(&mut ws)["type"] != "chat.reply" {}
+    ws.close(None).unwrap();
+    drop(ws);
+    assert_eq!(pane_pid(), original);
+    assert_eq!(server.ok("GET", "/api/health", None)["tmux_sessions"], 1);
+
+    let mut ephemeral = Command::new(env!("CARGO_BIN_EXE_gyumu"));
+    let start = |command: &mut Command, project: &std::path::Path, data: &std::path::Path| {
+        command
+            .args(["ui", "--port", "0", "--project"])
+            .arg(project)
+            .arg("--data-dir")
+            .arg(data)
+            .env("GYUMU_UI_NO_TMUX", "0")
+            .stdout(Stdio::piped());
+    };
+    // SIGTERM exercises ordinary server exit. The spawned replacement exercises ephemeral detach.
+    assert_eq!(
+        unsafe { libc::kill(server.child.id() as i32, libc::SIGTERM) },
+        0
+    );
+    assert!(server.child.wait().unwrap().success());
+    assert_eq!(pane_pid(), original);
+    start(&mut ephemeral, &server.project, &server.data);
+    server.child = ephemeral.arg("--ephemeral").spawn().unwrap();
+    server.read_startup();
+    assert_eq!(
+        server.ok("GET", "/api/workspace", None)["tmux_targets"],
+        json!([target])
+    );
+    drop(attach(&server, target));
+    assert_eq!(pane_pid(), original);
+    assert_eq!(
+        server.ok(
+            "POST",
+            "/api/shutdown",
+            Some(json!({"stop_background": false}))
+        )["kept_background"],
+        true
+    );
+    assert!(server.child.wait().unwrap().success());
+    assert_eq!(pane_pid(), original);
+
+    let mut persistent = Command::new(env!("CARGO_BIN_EXE_gyumu"));
+    start(&mut persistent, &server.project, &server.data);
+    server.child = persistent.spawn().unwrap();
+    server.read_startup();
+    server.ok("POST", &format!("/api/bodies/{target}/stop"), None);
+    assert!(
+        !tmux(&["has-session", "-t", &format!("={session}")])
+            .status
+            .success()
+    );
+
+    let capability =
+        "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x07";
+    let command = format!(
+        "IFS= read -r request; stty -icanon -echo; printf '\\033]7501;?\\007'; \
+         reply=$(dd bs=1 count={} 2>/dev/null); \
+         case \"$reply\" in *':kinds=permission,question,auth'*) printf 'query-reply-ok\\n';; esac; \
+         IFS= read -r stop",
+        capability.len()
+    );
+    let machine = server.ok(
+        "POST",
+        &format!("{team_path}/machines"),
+        Some(json!({"name": "Background", "status": "idle", "command": command})),
+    );
+    let machine = machine["id"].as_str().unwrap();
+    let mut ws = attach(&server, machine);
+    ws_send(&mut ws, json!({"type": "pty.input", "data": "query\r"}));
+    let mut terminal = String::new();
+    while !terminal.contains("query-reply-ok") {
+        let event = ws_read(&mut ws);
+        assert_ne!(event["type"], "pty.error", "{event}");
+        if event["type"] == "pty.out" {
+            terminal.push_str(event["data"].as_str().unwrap());
+        }
+    }
+    drop(ws);
+    let stop = Command::new(env!("CARGO_BIN_EXE_gyumu"))
+        .args(["ui", "--stop", "--project"])
+        .arg(&server.project)
+        .arg("--data-dir")
+        .arg(&server.data)
+        .output()
+        .unwrap();
+    assert!(
+        stop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    assert!(server.child.wait().unwrap().success());
+    assert!(!tmux(&["list-sessions"]).status.success());
 }
 
 #[test]

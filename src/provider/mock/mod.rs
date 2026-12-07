@@ -63,21 +63,7 @@ impl ProviderAdapter for MockAdapter {
             context.context_file.to_string_lossy().to_string(),
         );
         #[cfg(unix)]
-        let (program, args) = ("/bin/sh", vec!["-c".into(), r#"
-printf '[mock-ai] id=%s gen=%s profile=%s session=%s\n' "$GYUMU_INDIVIDUAL_ID" "$GYUMU_GENERATION" "$GYUMU_PROFILE" "$GYUMU_MOCK_SESSION_ID"
-printf '[mock-ai] context=%s\n' "$GYUMU_CONTEXT_FILE"
-trap 'printf "[mock-ai] sigterm received\n"; exit 0' TERM INT
-while IFS= read -r line; do
-  case "$line" in
-    exit|quit) printf '[mock-ai] bye\n'; exit 0 ;;
-    crash) printf '[mock-ai] simulated crash\n'; exit 42 ;;
-    show-context) cat "$GYUMU_CONTEXT_FILE" ;;
-    osc7501\ *) printf '\033]7501;%s\007' "${line#* }" ;;
-    osc7577\ *) printf '\033]7577;%s\007' "${line#* }" ;;
-    *) printf '[mock-ai echo] %s\n' "$line" ;;
-  esac
-done
-"#.into()]);
+        let (program, args) = ("/bin/sh", posix_args());
         #[cfg(windows)]
         let (program, args) = {
             let script = r#"
@@ -152,4 +138,22 @@ done
             env: base_env,
         })
     }
+}
+
+pub(crate) fn posix_args() -> Vec<String> {
+    vec!["-c".into(), r#"
+printf '[mock-ai] id=%s gen=%s profile=%s session=%s\n' "$GYUMU_INDIVIDUAL_ID" "$GYUMU_GENERATION" "$GYUMU_PROFILE" "$GYUMU_MOCK_SESSION_ID"
+printf '[mock-ai] context=%s\n' "$GYUMU_CONTEXT_FILE"
+trap 'printf "[mock-ai] sigterm received\n"; exit 0' TERM INT
+while IFS= read -r line; do
+  case "$line" in
+    exit|quit) printf '[mock-ai] bye\n'; exit 0 ;;
+    crash) printf '[mock-ai] simulated crash\n'; exit 42 ;;
+    show-context) cat "$GYUMU_CONTEXT_FILE" ;;
+    osc7501\ *) printf '\033]7501;%s\007' "${line#* }" ;;
+    osc7577\ *) printf '\033]7577;%s\007' "${line#* }" ;;
+    *) printf '[mock-ai echo] %s\n' "$line" ;;
+  esac
+done
+"#.into()]
 }

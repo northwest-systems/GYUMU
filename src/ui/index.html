@@ -430,6 +430,9 @@ dialog#secretary-panel[open] {
 .secretary-queries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .secretary-queries button { width: 100%; }
 #modal-footer { justify-content: flex-end; }
+#secretary-persona-form > .shell-field { grid-column: 1 / -1; }
+#desktop-close-dialog .actions { flex-direction: column; align-items: stretch; }
+#desktop-close-stop { color: var(--danger); border-color: var(--danger); }
 .secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
 #modal.danger, #modal.danger #modal-submit { border-color: #FF9CA5; }
 #modal.danger #modal-submit { color: #FF9CA5; }
@@ -562,7 +565,7 @@ dialog#secretary-panel[open] {
 </head>
 <body>
 <header class="masthead">
-  <div class="topline">
+  <div class="topline topbar">
     <div class="brand">
       <span class="emblem" aria-hidden="true"></span>
       <span>GYUMU-UI</span>
@@ -615,8 +618,24 @@ dialog#secretary-panel[open] {
     </div>
   </form>
 </dialog>
+<dialog id="desktop-close-dialog" class="frame" aria-labelledby="desktop-close-title" aria-describedby="desktop-close-prompt">
+  <div class="dialog-fields window-content">
+    <h2 class="section-label" id="desktop-close-title">GYUMU-UI を閉じる</h2>
+    <p id="desktop-close-prompt">バックグラウンドのセッションも閉じますか？</p>
+    <p id="desktop-close-count" class="small" role="status" hidden></p>
+    <p class="small muted">バックグラウンドで継続すると、次に GYUMU-UI を開いたときに再接続できます。</p>
+    <p id="desktop-close-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="primary" id="desktop-close-keep">バックグラウンドで継続して閉じる</button>
+      <button type="button" id="desktop-close-stop">バックグラウンドもすべて終了して閉じる</button>
+      <button type="button" id="desktop-close-cancel" autofocus>キャンセル</button>
+    </div>
+  </div>
+</dialog>
 <script nonce="GYUMU_NONCE">
 "use strict";
+const desktop = window.__GYUMU_DESKTOP__?.isDesktop ? window.__GYUMU_DESKTOP__ : null;
+let shellCatalog = { default: "", shells: [] };
 let versions = {};
 let updateStatus = null;
 let updateChecking = false;
@@ -889,7 +908,7 @@ async function request(path, method = "GET", data) {
 }
 
 function reportError(error, actionLabel = "処理") {
-  announce(actionLabel + "に失敗しました。 " + error.message);
+  announce(actionLabel + "に失敗しました。 " + (error.message ?? error));
 }
 
 function normalizePersona(summary) {
@@ -972,6 +991,7 @@ function applyWorkspace(data) {
   state.agents = data.personas.map(normalizePersona);
   applySecretary(data.secretary);
   state.unread = data.unread_notifications;
+  state.runningTargets = new Set(data.running_targets ?? []);
   const targets = new Set(state.teams.flatMap(team => [...team.bodies, ...team.machines].map(item => item.id)));
   for (const id of oscUnread.keys()) if (id !== secretarySession.id && !targets.has(id)) oscUnread.delete(id);
   if (!activeTeam()) state.activeTeam = state.teams[0]?.id;
@@ -983,7 +1003,7 @@ function applyWorkspace(data) {
 async function refreshWorkspace() {
   const serial = ++refreshSerial;
   try {
-    const data = await request("/api/workspace");
+    const [data] = await Promise.all([request("/api/workspace"), shellCatalogReady]);
     if (serial !== refreshSerial) return;
     if (composingInputs.has(document.activeElement)) {
       scheduleRefresh();
@@ -995,7 +1015,8 @@ async function refreshWorkspace() {
     if (state.tab === "agents") await loadPersonaNotes(activeAgent(), serial);
     if (secretaryPanel.open && !secretaryBusy) {
       if (previousSecretary.persona_id !== state.secretary.persona_id ||
-          previousSecretary.workdir !== state.secretary.workdir) renderSecretary();
+          previousSecretary.workdir !== state.secretary.workdir ||
+          previousSecretary.shell !== state.secretary.shell) renderSecretary();
       else updateSecretaryChat();
     }
     refreshDiffComments();
@@ -1750,7 +1771,8 @@ function sendTerminalInput(element, data, follow = true) {
 }
 
 function bodySessionRunning(session) {
-  return bodyIconState(session) !== "STOP" || (session.status_from_osc && session.id === ptyTarget);
+  return bodyIconState(session) !== "STOP" ||
+    (session.status_from_osc && (session.id === ptyTarget || state.runningTargets?.has(session.id)));
 }
 
 function sendWS(message) {
@@ -2059,7 +2081,7 @@ function statusOptions(item) {
   return Object.entries(statuses).map(([key, label]) =>
     `<option value="${key}" ${key === selected ? "selected" : ""}>${label}</option>`).join("");
 }
-const renameButton = kind => iconAction("rename", "edit", "名前を変更", `data-kind="${kind}"`);
+const renameButton = kind => iconAction("rename", "edit", kind === "agent" ? "名前を変更" : "名前とシェルを編集", `data-kind="${kind}"`);
 const deleteButton = (kind, label, disabled = false) =>
   iconAction("delete-" + kind, "delete", label + "を削除", `aria-disabled="${disabled}"`);
 
@@ -2444,7 +2466,7 @@ function partyScreen() {
     </div>
     <div class="team-workdir small muted">
       <span>作業フォルダ</span><code title="${escape(team.effective_workdir)}">${escape(team.effective_workdir)}</code>
-      ${action("edit-team-workdir", "編集", 'aria-label="チームの作業フォルダを編集"')}
+      ${action("edit-team-workdir", "編集", 'aria-label="チームの作業フォルダとシェルを編集"')}
     </div>
   </div>
   <div class="layout party-layout">
@@ -2880,6 +2902,7 @@ function renderSecretary() {
           <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
         </label>
         ${workdirField(state.secretary.workdir, state.secretary.effective_workdir)}
+        ${shellField(state.secretary.shell)}
         <button type="submit" class="primary">設定を保存</button>
       </form>
     </details>
@@ -3278,6 +3301,34 @@ function workdirField(value = "", effective = "") {
   </label>`;
 }
 
+function shellHint(value, inherited = "") {
+  const shell = shellCatalog.shells.find(item => item.id === (value || inherited || shellCatalog.default));
+  return shell?.persistent_tmux ? "tmux でセッションを継続" : "";
+}
+
+function shellField(value = "", inherited = "") {
+  const unavailable = value && !shellCatalog.shells.some(shell => shell.id === value)
+    ? '<option value="' + escape(value) + '" selected>' + escape(value) + '（利用不可）</option>' : "";
+  const options = shellCatalog.shells.map(shell =>
+    '<option value="' + escape(shell.id) + '"' + (shell.id === value ? " selected" : "") +
+    '>' + escape(shell.label) + '</option>').join("");
+  const hint = shellHint(value, inherited);
+  return '<label class="field shell-field">シェル<select name="shell" data-inherited="' + escape(inherited) + '">' +
+    '<option value="">既定のシェル</option>' + unavailable + options +
+    '</select><span class="small muted" data-shell-hint' + (hint ? "" : " hidden") + '>' + hint + '</span></label>';
+}
+
+function updateShellHint(form) {
+  const select = form.elements.shell;
+  if (!select) return;
+  const inherited = form.elements.teamId
+    ? state.teams.find(team => team.id === form.elements.teamId.value)?.shell
+    : select.dataset.inherited;
+  const hint = select.closest("label").querySelector("[data-shell-hint]");
+  hint.textContent = shellHint(select.value, inherited);
+  hint.hidden = !hint.textContent;
+}
+
 function formText(form, name) {
   const input = form.elements.namedItem(name);
   const value = input.value.trim();
@@ -3397,7 +3448,8 @@ function rename(kind) {
     machine: ["機械", activeMachine(), activeTeam().machines],
     agent: ["エージェント格", activeAgent(), state.agents]
   }[kind];
-  openModal(label + "の名前を変更", textField("名前", "name", item.name), "保存", form => {
+  const shell = kind === "agent" ? "" : shellField(item.shell, kind === "team" ? "" : activeTeam()?.shell);
+  openModal(label + (shell ? "の設定" : "の名前を変更"), textField("名前", "name", item.name) + shell, "保存", form => {
     const name = formText(form, "name");
     if (!name) return false;
     if (peers.some(peer => peer !== item && peer.name === name)) {
@@ -3409,7 +3461,8 @@ function rename(kind) {
     const message = name + " に名前を変更しました。";
     if (kind === "agent") return updatePersona(item, { name }, undefined, message);
     const path = kind === "team" ? teamPath(item.id) : itemPath(state.activeTeam, kind === "body" ? "bodies" : "machines", item.id);
-    return write(path, "PUT", { name }, undefined, message);
+    return write(path, "PUT", { name, shell: form.elements.shell.value }, undefined,
+      name === item.name ? "設定を保存しました。" : message);
   });
 }
 
@@ -3437,8 +3490,8 @@ function rememberSelection(team, id) {
   permissionPage = 0;
 }
 
-function summon(agent, teamId = state.activeTeam) {
-  return write(teamPath(teamId) + "/bodies", "POST", { persona_id: agent.id, status: "working" },
+function summon(agent, teamId = state.activeTeam, shell = "") {
+  return write(teamPath(teamId) + "/bodies", "POST", { persona_id: agent.id, status: "working", shell },
     body => rememberSelection(teamId, body.id), agent.name + "を呼び出しました。");
 }
 
@@ -3697,10 +3750,11 @@ const handlers = {
       } else enterTeam(team, id, machine === "true" ? "chat" : "pty");
     });
   },
-  "window-minimize": () => setWorkspace(false),
-  "window-close": () => setWorkspace(false, true),
+  "window-minimize": () => desktop ? desktop.minimize().catch(reportError) : setWorkspace(false),
+  "window-close": () => desktop ? requestClose() : setWorkspace(false, true),
   "window-restore": () => setWorkspace(true),
   "window-expand": async (_, button) => {
+    if (desktop) return desktop.toggleMaximize().catch(reportError);
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
@@ -3761,6 +3815,7 @@ const handlers = {
     </select></label>
     ${textField("機械名", "machineName", "", 32)}
     <label class="field">起動コマンド（任意）<input name="startCommand" maxlength="500" placeholder="npm run dev"></label>
+    ${shellField("", state.teams.find(team => team.id === (teamId ?? state.activeTeam))?.shell)}
     ${oscSettingsFields()}</div>`, "追加", form => {
     const team = state.teams.find(item => item.id === (teamId ?? state.activeTeam));
     if (!team) return false;
@@ -3773,7 +3828,7 @@ const handlers = {
     }
     const start = form.elements.startCommand.value.trim();
     const rule = formOscRule(form);
-    return write(teamPath(team.id) + "/machines", "POST", { name, command: start, status: start ? "working" : "idle" },
+    return write(teamPath(team.id) + "/machines", "POST", { name, command: start, status: start ? "working" : "idle", shell: form.elements.shell.value },
       machine => {
         rememberSelection(team.id, machine.id);
         try {
@@ -3821,7 +3876,7 @@ const handlers = {
     render();
     if (value === "agents") loadPersonaNotes(activeAgent());
   },
-  "add-team": () => openModal("チームを追加", textField("チーム名", "teamName") + workdirField(), "追加", form => {
+  "add-team": () => openModal("チームを追加", textField("チーム名", "teamName") + workdirField() + shellField(), "追加", form => {
     const name = formText(form, "teamName");
     if (!name) return false;
     if (state.teams.some(team => team.name === name)) {
@@ -3829,12 +3884,12 @@ const handlers = {
       form.elements.teamName.reportValidity();
       return false;
     }
-    return write("/api/teams", "POST", { name, workdir: form.elements.workdir.value }, team => rememberSelection(team.id), name + "を追加しました。");
+    return write("/api/teams", "POST", { name, workdir: form.elements.workdir.value, shell: form.elements.shell.value }, team => rememberSelection(team.id), name + "を追加しました。");
   }),
   "edit-team-workdir": () => {
     const team = activeTeam();
-    openModal("チームの作業フォルダ", workdirField(team.workdir, team.effective_workdir), "保存", form =>
-      write(teamPath(team.id), "PUT", { workdir: form.elements.workdir.value }, undefined, "作業フォルダを保存しました。"));
+    openModal("チームの作業フォルダとシェル", workdirField(team.workdir, team.effective_workdir) + shellField(team.shell), "保存", form =>
+      write(teamPath(team.id), "PUT", { workdir: form.elements.workdir.value, shell: form.elements.shell.value }, undefined, "設定を保存しました。"));
   },
   "delete-team": () => {
     if (state.teams.length <= 1) return;
@@ -3963,9 +4018,9 @@ const handlers = {
   "summon-agent": () => {
     const agent = activeAgent();
     openModal("チームへよびだす", `<label class="field">チーム<select name="teamId">${state.teams.map(team =>
-      `<option value="${escape(team.id)}" ${team.id === state.activeTeam ? "selected" : ""}>${escape(team.name)}</option>`).join("")}</select></label>`,
-      "よびだす", form => {
-        return summon(agent, form.elements.teamId.value);
+      `<option value="${escape(team.id)}" ${team.id === state.activeTeam ? "selected" : ""}>${escape(team.name)}</option>`).join("")}</select></label>` +
+      shellField("", (activeTeam() ?? state.teams[0])?.shell), "よびだす", form => {
+        return summon(agent, form.elements.teamId.value, form.elements.shell.value);
       });
   },
   "summon-picker": ({ team }) => {
@@ -3975,8 +4030,9 @@ const handlers = {
     }
     openModal("ボディを追加",
       `<label class="field">エージェント格<select name="agentId">${state.agents.map(agent =>
-        `<option value="${escape(agent.id)}">${escape(agent.name)} / GEN ${agent.gen}</option>`).join("")}</select></label>`,
-      "追加", form => summon(state.agents.find(agent => agent.id === form.elements.agentId.value), team), false, "next");
+        `<option value="${escape(agent.id)}">${escape(agent.name)} / GEN ${agent.gen}</option>`).join("")}</select></label>` +
+      shellField("", state.teams.find(item => item.id === team)?.shell),
+      "追加", form => summon(state.agents.find(agent => agent.id === form.elements.agentId.value), team, form.elements.shell.value), false, "next");
   },
   "slot-tab": ({ value }) => {
     slotIndex = Number(value);
@@ -4173,6 +4229,66 @@ function setWorkspace(visible, close = false) {
   } else {
     applyWorkspaceVisibility(visible);
   }
+}
+
+const closeDialog = document.querySelector("#desktop-close-dialog");
+const closeCount = document.querySelector("#desktop-close-count");
+const closeError = document.querySelector("#desktop-close-error");
+const closeButtons = closeDialog.querySelectorAll("button");
+let closingDesktop = false;
+
+async function requestClose() {
+  if (!desktop || closeDialog.open) return;
+  dismissTooltip(true);
+  closeCount.hidden = true;
+  closeError.hidden = true;
+  closeDialog.showModal();
+  try {
+    const data = await request("/api/workspace");
+    if (!closeDialog.open) return;
+    const running = new Set(data.running_targets);
+    const bodies = data.teams.flatMap(team => team.bodies).filter(item => running.has(item.id)).length;
+    const machines = data.teams.flatMap(team => team.machines).filter(item => running.has(item.id)).length;
+    closeCount.textContent = "稼働中のボディ " + bodies + " 件 ・ 機械 " + machines + " 件";
+    closeCount.hidden = bodies + machines === 0;
+  } catch {
+    closeCount.hidden = true;
+  }
+}
+
+async function confirmDesktopClose(stopBackground) {
+  if (closingDesktop) return;
+  closingDesktop = true;
+  closeError.hidden = true;
+  closeButtons.forEach(button => { button.disabled = true; });
+  try {
+    await desktop.close(stopBackground);
+  } catch (error) {
+    closeError.textContent = typeof error === "string" ? error : error.message;
+    closeError.hidden = false;
+  } finally {
+    closingDesktop = false;
+    closeButtons.forEach(button => { button.disabled = false; });
+  }
+}
+
+if (desktop) {
+  window.__gyumuRequestClose = requestClose;
+  const topbar = document.querySelector(".topbar");
+  const canDrag = event => event.button === 0 &&
+    !event.target.closest("button, input, select, textarea, a, label, .search-wrap, .header-actions");
+  topbar.addEventListener("mousedown", event => {
+    if (canDrag(event) && event.detail < 2) desktop.startDragging().catch(reportError);
+  });
+  topbar.addEventListener("dblclick", event => {
+    if (canDrag(event)) desktop.toggleMaximize().catch(reportError);
+  });
+  document.querySelector("#desktop-close-keep").addEventListener("click", () => confirmDesktopClose(false));
+  document.querySelector("#desktop-close-stop").addEventListener("click", () => confirmDesktopClose(true));
+  document.querySelector("#desktop-close-cancel").addEventListener("click", () => closeDialog.close());
+  closeDialog.addEventListener("cancel", event => {
+    if (closingDesktop) event.preventDefault();
+  });
 }
 
 function searchEntries() {
@@ -4443,6 +4559,7 @@ document.addEventListener("change", async event => {
     startCommand.value = template?.command ?? "";
     syncOscFields(field.form, template?.oscRule ?? "all");
   }
+  if (field.name === "shell" || field.name === "teamId") updateShellHint(field.form);
   if (field.name === "oscMode") syncOscFields(field.form);
   if (field.id === "machine-actor") {
     machineActor = field.value;
@@ -4525,6 +4642,8 @@ secretaryPanel.addEventListener("submit", async event => {
     const edit = {};
     if (persona_id && persona_id !== state.secretary.persona_id) edit.persona_id = persona_id;
     if (workdir !== (state.secretary.workdir ?? "")) edit.workdir = workdir;
+    const shell = form.elements.shell.value;
+    if (shell !== (state.secretary.shell ?? "")) edit.shell = shell;
     if (!Object.keys(edit).length) return;
     secretaryBusy = true;
     try {
@@ -4552,6 +4671,7 @@ const mediaReady = loadMedia().then(() => {
   if (state.loaded) render(undefined, true);
   return true;
 }, () => false);
+const shellCatalogReady = request("/api/shells").then(catalog => { shellCatalog = catalog; }, () => {});
 refreshWorkspace();
 connectWS();
 </script>

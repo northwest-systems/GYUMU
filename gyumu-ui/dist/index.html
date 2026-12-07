@@ -13,6 +13,29 @@
     display: grid;
     place-items: center;
   }
+  #startup-titlebar {
+    position: fixed;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding-left: 12px;
+    border-bottom: 1px solid rgba(194,226,255,0.60);
+    user-select: none;
+  }
+  #startup-titlebar button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+  #startup-titlebar button:hover { background: rgba(138,207,255,0.25); }
   .box {
     border: 1px solid rgba(194,226,255,0.60);
     background: rgba(26,47,68,0.24);
@@ -42,6 +65,12 @@
 </style>
 </head>
 <body>
+  <header id="startup-titlebar">
+    <span>GYUMU-UI</span>
+    <button type="button" aria-label="閉じる">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+    </button>
+  </header>
   <div class="box">
     <h1>GYUMU-UI</h1>
     <p id="status" role="status">gyumu CLI に接続中...</p>

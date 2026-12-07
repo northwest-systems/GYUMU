@@ -33,10 +33,12 @@ fn register() -> io::Result<()> {
         INTERRUPTED.store(true, Ordering::Relaxed);
     }
 
-    // SIGINT is 2 on Unix. The handler only stores to a lock-free atomic.
-    let previous = unsafe { signal(2, interrupt as *const c_void) };
-    if previous.addr() == usize::MAX {
-        return Err(io::Error::last_os_error());
+    // The handler only stores to a lock-free atomic.
+    for number in [libc::SIGINT, libc::SIGTERM] {
+        let previous = unsafe { signal(number, interrupt as *const c_void) };
+        if previous.addr() == usize::MAX {
+            return Err(io::Error::last_os_error());
+        }
     }
     Ok(())
 }
