@@ -1,0 +1,3382 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GYUMU 設定</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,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">
+<style nonce="GYUMU_NONCE">
+:root {
+  --bg: #090F18;
+  --surface: rgba(26,47,68,0.24);
+  --surface-raised: rgba(26,47,68,0.72);
+  --border: rgba(194,226,255,0.60);
+  --glow: #8ACFFF;
+  --glow-core: #F1FAFF;
+  --text: #EAF4FF;
+  --muted: #A0B4C8;
+  --disabled: #526173;
+  --danger: #FF9CA5;
+  --border-w: 1px;
+  --radius: 0px;
+  --line: rgba(194,226,255,0.38);
+  --mono: "Cascadia Mono", "Consolas", "BIZ UDGothic", monospace;
+  color-scheme: dark;
+  font: 400 14px/1.55 "Noto Sans JP", "Inter", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+*, *::before, *::after { box-sizing: border-box; border-radius: 0px; }
+html { scrollbar-gutter: stable; }
+body { margin: 0; min-width: 0; }
+h1, h2, h3, p, figure, pre, ul { margin: 0; }
+h1, h2, h3, strong { font-weight: 500; }
+h1 { font-size: 28px; letter-spacing: .045em; }
+h2 { font-size: 18px; }
+h3 { font-size: 14px; }
+code, pre, .generation, .meter-line span, .pager, .count, .window-controls { font-family: var(--mono); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select, input, textarea { background: var(--surface); border: var(--border-w) solid var(--border); padding: 8px 12px; min-width: 0; }
+button, select { cursor: pointer; }
+button, input, select, .status-tag, .generation { height: 32px; line-height: 30px; padding-block: 0; }
+button { position: relative; width: 88px; max-width: 100%; flex-shrink: 0; }
+input, select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button, .button-label, .entry-name, .section-label, .permission-row > span, .page-title > h1 {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+button:hover:not(:disabled), .roster-row:hover { background: var(--surface-raised); transition: background-color 140ms; }
+button:disabled, input:disabled { border-color: var(--disabled); color: var(--disabled); cursor: default; }
+button[hidden], input[hidden], [hidden] { display: none !important; }
+:focus-visible { outline: var(--border-w) solid var(--glow-core); outline-offset: 2px; box-shadow: 0 0 6px var(--glow); }
+button[aria-pressed=true]:not(.pixel-grid button), .roster-row.selected, .primary {
+  border-color: var(--glow);
+  box-shadow: inset 0 0 4px rgba(138,207,255,.32), 0 0 6px rgba(138,207,255,.22);
+  background: var(--surface-raised);
+}
+svg { display: block; }
+.icon { width: 18px; height: 18px; flex: none; }
+.icon-button { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 0px; }
+.icon-button[aria-disabled=true] { border-color: var(--disabled); color: var(--disabled); cursor: default; }
+.icon-button[aria-checked=true] { border-color: var(--glow); color: var(--glow-core); }
+.icon-button[aria-checked=true] .switch-thumb { transform: translateX(8px); }
+#notification { overflow: visible; }
+#notification .icon { translate: -3px 0; }
+.notification-count {
+  position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px;
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+  border-radius: 999px; background: #D93B54; color: #FFFFFF; font: 11px/1 var(--mono); pointer-events: none;
+}
+.lumen-tooltip {
+  position: fixed; inset: auto; z-index: 11; margin: 0; width: max-content; max-width: calc(100% - 16px);
+  padding: 4px 8px; border: 1px solid var(--glow); border-radius: 0px; background: rgba(16,29,43,.94);
+  color: var(--text); font-size: 12px; overflow-wrap: anywhere; pointer-events: none;
+  animation: tooltip-pulse-in 140ms ease-out both;
+}
+.lumen-tooltip.leaving { animation: tooltip-pulse-out 110ms ease-in both; }
+@keyframes tooltip-pulse-in {
+  from { opacity: 0; }
+  50% { box-shadow: 0 0 6px var(--glow); }
+  to { opacity: 1; }
+}
+@keyframes tooltip-pulse-out {
+  from { opacity: 1; }
+  35% { box-shadow: 0 0 4px var(--glow); }
+  to { opacity: 0; }
+}
+.masthead { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: var(--border-w) solid var(--line); }
+.topline { display: grid; grid-template-columns: 208px minmax(180px, 440px) auto; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px; }
+.brand, .header-actions, .window-controls, .actions, .panel-title, .page-title, .tabs, .meter-line, .slot-footer, .connection-bar { display: flex; align-items: center; gap: 8px; }
+.brand { gap: 12px; white-space: nowrap; font-weight: 500; letter-spacing: .11em; font-size: 16px; }
+.sprite, .emblem { display: grid; place-items: center; padding: 0; }
+.sprite svg, .emblem svg { margin: auto; display: block; }
+.emblem { width: 32px; aspect-ratio: 1; flex: none; filter: drop-shadow(0 0 3px var(--glow)); }
+.emblem > * { width: 100%; height: 100%; object-fit: contain; display: block; }
+.header-actions, .window-controls { justify-content: end; flex-wrap: nowrap; white-space: nowrap; }
+.window-controls { border-left: var(--border-w) solid var(--line); padding-left: 8px; }
+.window-controls .icon-button, #notification { border-color: transparent; background: none; }
+.search-wrap { position: relative; }
+.search-box { position: relative; display: block; }
+.search-box .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
+#global-search { width: 100%; padding-left: 40px; }
+::placeholder { color: var(--muted); opacity: 1; }
+.search-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; padding: 8px; display: grid; gap: 4px; max-height: 60vh; overflow: auto; background: #142537; border: var(--border-w) solid var(--border); }
+.search-results button { width: 100%; text-align: left; }
+.shell { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 4fr); padding: 0; min-height: calc(100dvh - 66px); }
+.sidebar { display: flex; flex-direction: column; min-width: 0; gap: 16px; border-right: 1px solid var(--line); }
+.sidebar-heading, .page-title { height: 48px; border-bottom: 1px solid var(--line); }
+.sidebar-heading { display: flex; align-items: center; padding-inline: 12px; }
+.sidebar > :not(.sidebar-heading) { margin-inline: 8px; }
+.navigation, .team-tree { display: grid; gap: 4px; }
+.navigation button, .team-tree button { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; border-color: transparent; background: transparent; }
+.navigation .icon { color: var(--muted); }
+.navigation [aria-pressed=true] .icon { color: var(--glow-core); }
+.team-nav { border-top: var(--border-w) solid var(--line); }
+.team-nav .panel-title { height: 40px; padding-left: 12px; }
+.team-tree { margin-left: 12px; border-left: var(--border-w) solid var(--line); }
+.team-tree button::before { content: ""; width: 8px; flex: none; border-top: var(--border-w) solid var(--line); }
+.sidebar-footer { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; }
+.sidebar-versions, .guide-versions { font: 12px/16px var(--mono); color: var(--muted); }
+.sidebar-versions { flex: none; width: 15ch; height: 32px; margin-inline: 8px; white-space: nowrap; }
+.sidebar-versions span { display: block; }
+.summary .meter-line + .gauge + .meter-line { margin-top: 12px; }
+main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
+.page-title { padding-inline: 24px; }
+.page-title > h1, .entry-name, .overview-card > .panel-title > h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heading-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; flex-wrap: nowrap; }
+.heading-actions > select { flex: none; }
+.page-title + * { margin: 16px 24px 24px; }
+.overview-grid { align-items: start; }
+.overview-grid, .layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.overview-card { display: grid; grid-template-rows: 45px auto auto; gap: 16px; }
+.overview-card .panel-title > button { width: 112px; flex: none; font-size: 12px; padding-inline: 8px; }
+.overview-card > .panel-title, .team-nav > .panel-title, .roster-group > .panel-title { justify-content: space-between; }
+.overview-card > .panel-title { padding-bottom: 12px; border-bottom: var(--border-w) solid var(--line); }
+.panel, .summary { border: var(--border-w) solid var(--line); background: var(--surface); padding: 16px; box-shadow: inset 0 0 3px rgba(138,207,255,.14); }
+.roster-group h3, .muted, .small { color: var(--muted); }
+.roster-group h3 { letter-spacing: .04em; }
+.small { font-size: 12px; }
+.menu-list { list-style: none; padding: 0; display: grid; gap: 4px; margin-top: 8px; }
+.roster-row, .detail-heading, .roster-entry, .detail-name, .agent-row {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+}
+.roster-row, .agent-list > li { height: 44px; background: var(--surface); border: var(--border-w) solid transparent; }
+.roster-row { padding-inline: 4px; }
+.agent-list > li { display: grid; align-items: center; }
+.detail-heading { min-height: 40px; }
+.roster-entry, .detail-name, .agent-row { flex: 1; padding: 0; }
+.agent-row { width: 100%; }
+.roster-row .roster-entry, .roster-row button.roster-entry[aria-pressed=true] { overflow: visible; border: 0; box-shadow: none; background: transparent; text-align: left; }
+.roster-entry .sprite, .detail-name .sprite { width: 28px; height: 28px; }
+.agent-row { gap: 8px; padding-inline: 8px; background: var(--surface); border-color: transparent; text-align: left; }
+.agent-row .sprite { width: 24px; height: 24px; }
+.generation { width: 56px; flex: none; text-align: right; color: var(--glow-core); font-size: 12px; }
+.status-tag { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 72px; text-align: center; font-size: 12px; padding: 0; border: var(--border-w) solid var(--line); color: var(--muted); }
+.generation, .status-tag, .status-tag > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status-tag[data-status=running] { color: var(--glow-core); border-color: var(--border); }
+.status-tag[data-status=blocked], .status-tag[data-status=cancelled], .disconnected { color: var(--danger); }
+.slot-indicator { display: inline-grid; place-items: center; width: 18px; height: 32px; color: var(--glow); }
+.sprite { width: 40px; height: 40px; flex: none; }
+.sprite > * { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 0 2px rgba(138,207,255,.44)); }
+.sprite > img.machine-art, .sprite > img.slime-art { image-rendering: auto; }
+.model-combo { position: relative; display: flex; align-items: center; }
+.model-combo input { flex: 1; padding-right: 32px; }
+.model-combo-toggle { position: absolute; right: 0; top: 0; width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
+.model-combo-toggle:hover { color: var(--glow-core); background: transparent; }
+.model-menu { position: absolute; top: calc(100% + 4px); inset-inline: 0; z-index: 8; display: grid; gap: 4px; padding: 6px; background: #142537; border: var(--border-w) solid var(--border); box-shadow: 0 0 8px rgba(138,207,255,.22); max-height: 220px; overflow-y: auto; }
+.model-menu button { width: 100%; height: 32px; padding: 0 8px; text-align: left; justify-content: flex-start; border-color: transparent; background: var(--surface); }
+.model-menu button:hover, .model-menu button[aria-selected="true"] { border-color: var(--glow); background: var(--surface-raised); color: var(--glow-core); }
+.empty { padding-block: 8px; color: var(--muted); }
+.layout { align-items: start; }
+.stack, .dialog-fields { display: grid; gap: 16px; }
+.box-footer { margin-top: 12px; }
+.actions { flex-wrap: nowrap; }
+.tabs, .slot-footer { flex-wrap: wrap; }
+.slot-tabs .tab { width: auto; min-width: 5em; }
+#team-switch { width: 156px; }
+.pedestal { display: grid; place-items: center; width: 80px; height: 80px; padding: 0; }
+.pedestal:hover:not(:disabled), .pedestal:focus-visible { border-color: var(--glow); box-shadow: 0 0 8px var(--glow); }
+.pedestal .sprite { width: 72px; height: 72px; }
+.profile-content { display: grid; gap: 12px; }
+.profile-top { display: flex; align-items: center; gap: 8px; }
+.profile-controls { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.profile-controls > .actions { justify-content: flex-end; }
+.profile-controls .generation { margin-left: auto; }
+.policy-fields { display: flex; flex-wrap: wrap; gap: 6px 16px; min-inline-size: 0; border: var(--border-w) solid var(--line); border-radius: 0; }
+.policy-fields label { display: inline-flex; align-items: center; gap: 6px; }
+.policy-fields input { appearance: none; width: 28px; height: 16px; padding: 2px; border-radius: 0; }
+.policy-fields input::before { content: ""; display: block; width: 8px; height: 100%; background: var(--muted); }
+.policy-fields input:checked::before { margin-inline-start: auto; background: var(--glow-core); }
+.provider-grid, .meters, .command-grid, .guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.meter-line { justify-content: space-between; margin-bottom: 4px; }
+.gauge { height: 6px; border: var(--border-w) solid var(--line); }
+.gauge span { position: relative; display: block; height: 100%; background: rgba(138,207,255,.32); }
+.gauge span:not([data-width="0"])::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 4px; background: var(--glow-core); box-shadow: 0 0 5px var(--glow); }
+.field { display: grid; gap: 4px; color: var(--muted); font-size: 12px; min-width: 0; }
+.field :is(input, select, textarea) { width: 100%; color: var(--text); font-size: 14px; }
+.command-line, .osc-strip, .connection-bar, .terminal, .preview, .slot-editor, .chat-log { border: var(--border-w) solid var(--line); padding: 12px; background: rgba(9,15,24,.68); overflow-wrap: anywhere; }
+.command-line { display: block; color: var(--glow-core); font-size: 13px; }
+.terminal { flex: 1; min-height: 200px; max-height: none; overflow: auto; color: var(--glow-core); }
+.osc-strip { font-size: 12px; }
+.chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow-y: auto; }
+.chat-panel { display: flex; flex-direction: column; gap: 8px; }
+.chat-panel > :not(.chat-log) { flex: none; }
+.briefing-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.briefing-gallery figure { margin: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface); }
+.briefing-gallery button { width: 100%; text-align: left; text-overflow: ellipsis; overflow: hidden; }
+.briefing-visual svg { display: block; width: 100%; height: auto; }
+.briefing-visual svg rect { fill: var(--surface-raised); stroke: var(--border); }
+.briefing-visual svg text { fill: var(--text); }
+.briefing-visual svg path { stroke: var(--glow); }
+.briefing-options { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.briefing-options legend { margin-bottom: 8px; padding: 0; }
+.briefing-option { display: flex; align-items: start; gap: 8px; padding: 8px; border: 1px solid var(--line); cursor: pointer; }
+.briefing-option:has(input:checked) { border-color: var(--glow-core); background: var(--surface-raised); }
+.briefing-option input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--glow-core); }
+.briefing-option span span { display: block; }
+.briefing-submit { width: auto; justify-self: start; }
+.message { display: flex; align-items: start; gap: 8px; justify-self: start; min-width: 0; max-width: 92%; }
+.message .sprite, .message-avatar { display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
+.message-bubble { min-width: 0; border-left: var(--border-w) solid var(--border); padding: 4px 8px; background: var(--surface); }
+.message-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 2px; }
+.message-head time { font-family: var(--mono); white-space: nowrap; }
+.message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact-list, .message-artifacts { display: grid; gap: 8px; padding: 0; list-style: none; }
+.message-artifacts { margin-top: 8px; }
+.artifact-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); }
+.artifact-meta { flex: 1 1 150px; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.message-artifacts li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.message-artifacts button.artifact-link { flex-shrink: 1; }
+.artifact-kind { color: var(--glow-core); }
+.artifact-link { color: var(--glow-core); overflow-wrap: anywhere; }
+.artifact-link { min-height: 32px; }
+.artifact-row a.artifact-link { display: inline-grid; place-items: center; padding-inline: 8px; border: 1px solid var(--border); background: var(--surface); }
+.message-artifacts button.artifact-link { width: fit-content; height: auto; min-height: 32px; white-space: normal; line-height: 1.4; text-align: left; }
+.artifact-path { overflow-wrap: anywhere; }
+.diff-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.diff-view { max-height: 58dvh; overflow: auto; border: 1px solid var(--line); background: var(--surface); container-type: inline-size; }
+.diff-lines { width: max-content; min-width: 100%; }
+.diff-row { display: grid; grid-template-columns: 44px 44px 20px minmax(0, 1fr); align-items: center; min-height: 24px; height: 24px; padding: 0 8px; font: 12px var(--mono); line-height: 24px; }
+.diff-lines > .diff-row, .diff-head { margin-inline: 1px; }
+.diff-head { position: sticky; top: 0; z-index: 1; background: var(--surface-raised); }
+.diff-number { text-align: right; color: var(--muted); }
+.diff-marker { text-align: center; }
+.diff-row code { white-space: pre; }
+.diff-row[data-line] { cursor: pointer; }
+.diff-row[data-line]:hover { box-shadow: inset 0 0 0 1px var(--glow); }
+.diff-row.diff-selected { box-shadow: inset 0 0 0 1px var(--glow-core); background-image: linear-gradient(rgba(138, 207, 255, .22), rgba(138, 207, 255, .22)); }
+.diff-add { background-color: rgba(97, 222, 165, .14); }
+.diff-remove { background-color: rgba(255, 126, 142, .16); }
+.diff-hunk { background: rgba(138, 207, 255, .18); color: var(--glow-core); }
+.diff-group { border: 1px solid #FFB347; background: rgba(255, 179, 71, 0.05); margin: 6px 0; border-radius: 0px; }
+.diff-group-note { border-top: 1px solid #FFB347; contain: inline-size; }
+.diff-note-content { position: sticky; left: 1px; width: calc(100cqw - 2px); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 8px; }
+.diff-range { display: inline-block; margin-right: 8px; padding: 0 4px; border: 1px solid #FFB347; color: #FFB347; font: 12px/20px var(--mono); }
+.diff-note-content .detail-text { margin-top: 4px; }
+.diff-editor { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); display: grid; gap: 8px; }
+.diff-editor legend { padding-inline: 4px; }
+.diff-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 112px)); gap: 8px; }
+.diff-editor .actions { flex-wrap: wrap; }
+.diff-editor .actions button { width: auto; }
+#modal:has(.diff-view, .briefing-visual) { width: min(896px, calc(100vw - 32px)); }
+.message.human { justify-self: end; flex-direction: row-reverse; }
+.message.human .message-head { justify-content: end; }
+.message.human .message-bubble { border-left: 0; border-right: var(--border-w) solid var(--glow); background: var(--surface-raised); }
+.message.intervention .message-bubble { border-left-color: #59e1e7; }
+.intervention-route { padding-inline: 4px; border: var(--border-w) solid var(--line); color: var(--text); }
+.input-line { display: grid; grid-template-columns: minmax(0, 1fr) 88px; align-items: center; gap: 8px; }
+.tabs { padding-bottom: 8px; border-bottom: var(--border-w) solid var(--line); }
+.tabs button { width: 120px; height: 32px; text-align: center; }
+.body-tabs button { width: 96px; padding-inline: 4px; }
+.slot-editor { display: block; width: 100%; min-height: 136px; margin-block: 12px; resize: vertical; font-family: var(--mono); }
+.slot-footer { justify-content: space-between; }
+.command-grid { align-items: stretch; }
+.command-grid > .panel { min-width: 0; display: grid; grid-template-rows: 32px 140px 32px; gap: 8px; }
+.command-window { display: grid; grid-template-rows: repeat(4, 32px); gap: 4px; }
+.equipment-placeholder { height: 32px; border: var(--border-w) solid var(--line); }
+.equipment-row { display: grid; grid-template-columns: minmax(0, 1fr) 32px; height: 32px; min-width: 0; }
+.equipment-row:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.equipment-name { flex: 1; width: 100%; height: 32px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.equipment-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.equipment-check { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--border); font: 800 12px/1 var(--mono); }
+.equipment-toggle[aria-checked=true] .equipment-check {
+  border-color: #59e1e7; color: var(--glow-core); box-shadow: inset 0 0 4px #59e1e7, 0 0 6px #59e1e7;
+}
+.equipment-toggle[aria-checked=true] .equipment-check::before { content: "✓"; }
+.equipment-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.equipment-detail-actions > span { flex: 1 1 128px; overflow-wrap: anywhere; }
+.equipment-edit { width: auto; }
+#modal:has(.equipment-detail-actions) #modal-title { white-space: normal; overflow-wrap: anywhere; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.permission-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); align-items: center; gap: 8px; }
+.permission-row > span { white-space: normal; overflow-wrap: anywhere; }
+.permission-row button { width: 68px; padding-inline: 4px; }
+[data-action="window-restore"] { width: 160px; }
+[data-action="notification-item"] { width: 100%; text-align: left; }
+.detail-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.usage-condition { margin-block: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.usage-condition strong { display: block; color: var(--glow-core); }
+#modal .field textarea { min-height: 7em; resize: vertical; }
+#modal .field textarea[name="skillBody"] { min-height: 12em; font-family: var(--mono); }
+#screen > .statusbar { margin: 16px 24px; }
+.permissions { display: grid; gap: 8px; }
+.machine-actions { justify-content: flex-end; }
+.statusbar { display: flex; flex-wrap: wrap; gap: 12px; border-top: var(--border-w) solid var(--line); color: var(--muted); padding-top: 8px; font-size: 12px; }
+.guide-grid .panel { display: grid; gap: 12px; }
+.guide-versions { grid-column: 1 / -1; }
+.guide-grid svg { width: 100%; height: auto; }
+.guide-grid svg rect { fill: var(--surface-raised); stroke: var(--border); }
+.guide-grid svg text { fill: var(--text); }
+.guide-grid svg text.small { fill: var(--muted); }
+.guide-grid svg path, .guide-grid svg line { stroke: var(--glow); }
+.notice { position: fixed; z-index: 5; bottom: 24px; left: 24px; max-width: min(520px, calc(100% - 48px)); background: #142537; border: var(--border-w) solid var(--border); padding: 8px 12px; overflow-wrap: anywhere; }
+.notice:empty { display: none; }
+dialog .notice { position: static; margin: 0 12px 12px; }
+#window-reopen { padding: 24px; }
+.secretary-slot { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; }
+.secretary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--surface-raised); }
+.secretary-toggle .sprite { width: 24px; height: 24px; }
+dialog {
+  width: min(576px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
+  color: var(--text); background: rgba(16,29,43,.94); border: var(--border-w) solid var(--border);
+  padding: 16px; box-shadow: 0 0 3px rgba(138,207,255,.36);
+}
+dialog:not([open]) { display: none !important; }
+dialog::backdrop { background: rgba(9,15,24,.72); }
+dialog#secretary-panel[open] {
+  position: fixed; inset: 0; margin: auto; display: flex; flex-direction: column;
+  width: min(760px, calc(100vw - 48px)); height: min(78dvh, 680px);
+  max-width: none; max-height: none; padding: 16px; overflow: hidden;
+}
+.secretary-panel::backdrop { background: rgba(9,15,24,.48); }
+.secretary-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.secretary-content > :not(.chat-log) { flex: none; }
+.secretary-queries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.secretary-queries button { width: 100%; height: 32px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.secretary-panel .panel-title, #modal-form > .panel-title { justify-content: space-between; }
+.secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+.secretary-content .input-line > * { height: 32px; }
+#modal.danger, #modal.danger #modal-submit { border-color: #FF9CA5; }
+#modal.danger #modal-submit { color: #FF9CA5; }
+#modal-content { display: grid; gap: 12px; }
+.preview { max-height: 45vh; overflow: auto; }
+.icon-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.icon-slots { display: flex; flex-wrap: wrap; gap: 8px; }
+.icon-slots .icon-choice { width: auto; min-width: 68px; }
+.icon-tools { flex-wrap: wrap; }
+.clear-state-icon, .back-to-icons { width: auto; }
+.osc-settings { display: grid; gap: 8px; }
+.icon-choice { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 4px; width: 100%; height: 80px; }
+.icon-choice .sprite { width: 48px; height: 48px; }
+.icon-choice .button-label { max-width: 100%; line-height: 1.2; }
+.pixel-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 32px)); gap: 4px; }
+.pixel-grid button { width: 100%; padding: 0; background: var(--pixel, var(--surface)); }
+.clipboard-buffer { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
+.pixel-grid button:hover:not(:disabled) { background: var(--pixel, var(--surface-raised)); border-color: var(--glow-core); }
+.light-layer { position: fixed; z-index: 10; overflow: visible; pointer-events: none; }
+.light-layer path, .light-layer rect { fill: none; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.light-layer .halo { stroke: var(--glow); filter: drop-shadow(0 0 4px var(--glow)); }
+.light-layer .core { stroke: var(--glow-core); }
+.light-layer .tail { stroke: var(--glow); opacity: .42; }
+.travel-light :is(.halo,.core,.tail) { animation: travel var(--pulse-duration) ease-out both; }
+.travel-light .tail { animation-delay: 20ms; }
+@keyframes travel { from { stroke-dashoffset: var(--start); } to { stroke-dashoffset: var(--end); opacity: 0; } }
+.window-opening { animation: window-open 280ms both; }
+.window-opening .window-content { animation: content-in 280ms both; }
+@keyframes window-open { from, 42% { background: transparent; border-color: transparent; box-shadow: none; } }
+@keyframes content-in { from, 42% { opacity: 0; } }
+.window-opening-light rect { animation: frame-draw 280ms ease-out both; }
+@keyframes frame-draw { 0% { stroke-dasharray: 0 100; } 60% { stroke-dasharray: 100 100; opacity: 1; } 100% { stroke-dasharray: 100 100; opacity: 0; } }
+.window-closing { animation: window-close 300ms both; pointer-events: none; }
+@keyframes window-close {
+  0% { opacity: 1; }
+  26% { background: transparent; border-color: var(--glow-core); box-shadow: 0 0 8px var(--glow); }
+  56%, 100% { opacity: 0; }
+}
+.window-closing .window-content { animation: content-out 300ms both; }
+@keyframes content-out { 0% { opacity: 1; } 28%, 100% { opacity: 0; } }
+.window-closing-light rect { transform-origin: center; transform-box: fill-box; animation: frame-collapse 300ms both; }
+@keyframes frame-collapse { 0% { opacity: 0; } 24% { opacity: 1; transform: scaleY(1); } 55% { opacity: 1; transform: scaleY(.004); } 58%, 100% { opacity: 0; transform: scaleY(.004); } }
+.window-closing-light path { stroke-dasharray: 34 100; animation: ecg-travel 300ms linear both; }
+@keyframes ecg-travel { 0%, 53% { opacity: 0; stroke-dashoffset: 34; } 59% { opacity: 1; } 91% { opacity: 1; } 100% { opacity: 0; stroke-dashoffset: -100; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .light-layer { display: none; }
+}
+:root[data-motion=reduce] *, :root[data-motion=reduce] *::before, :root[data-motion=reduce] *::after { animation: none !important; transition: none !important; }
+:root[data-motion=reduce] .light-layer { display: none; }
+@media (width >= 720px) {
+  html, body { height: 100dvh; overflow: hidden; }
+  html { scrollbar-gutter: auto; }
+  body { display: flex; flex-direction: column; }
+  .masthead { flex: none; position: static; }
+  #workspace.shell { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .sidebar-heading, .navigation, .team-nav > .panel-title, .sidebar-footer, .summary { flex: none; }
+  .team-nav { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .team-tree { flex: 1; min-height: 0; align-content: start; overflow-y: auto; }
+  #screen { height: 100%; min-height: 0; overflow-y: auto; }
+  #screen[data-tab="party"] { display: flex; flex-direction: column; overflow: hidden; }
+  #screen[data-tab="party"] > .page-title { flex: none; }
+  .party-layout {
+    flex: 1; min-height: 0; margin: 16px 24px 24px; align-items: stretch; overflow: hidden;
+    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
+  }
+  .party-roster { min-height: 0; align-content: start; overflow-y: auto; }
+  .party-detail { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+  .party-detail > :not(.chat-panel):not(.terminal) { flex: none; }
+  .party-detail:not(.body-chat-detail):not(:has(> .terminal)) { overflow-y: auto; }
+  .chat-panel, .chat-panel .chat-log, .party-detail > .terminal { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+}
+@media (width < 1100px) {
+  .shell { grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); }
+  .layout, .party-layout, .overview-grid {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; overflow: visible;
+  }
+  #screen[data-tab="party"] { overflow-y: auto; }
+  .party-roster, .layout > :first-child { order: 2; overflow: visible; }
+  .party-detail, .layout > :nth-child(2) {
+    order: 1; height: auto; min-height: calc(100dvh - 144px); display: flex; flex-direction: column; overflow: visible;
+  }
+  .body-chat-detail .chat-panel, .body-chat-detail .chat-panel .chat-log, .party-detail > .terminal {
+    flex: 1; min-height: 280px; max-height: none; overflow-y: auto;
+  }
+}
+@media (max-width: 900px) {
+  .guide-grid { grid-template-columns: minmax(0, 1fr); }
+  .topline { grid-template-columns: 168px minmax(0, 1fr) auto; padding-inline: 16px; }
+}
+@media (width < 720px) {
+  .topline { grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 8px 12px; }
+  .brand { font-size: 13px; gap: 4px; letter-spacing: .04em; }
+  .emblem { width: 24px; }
+  .search-wrap { grid-row: 2; grid-column: 1 / -1; }
+  .window-controls, .header-actions { gap: 4px; padding-left: 4px; }
+  .shell { display: block; padding-bottom: 48px; }
+  .sidebar { gap: 8px; }
+  .page-title { padding-inline: 8px; }
+  .page-title > h1 { font-size: 20px; }
+  .page-title + * { margin-inline: 8px; }
+  #team-switch { width: 112px; }
+  .navigation, .team-tree { display: flex; flex-wrap: wrap; }
+  .navigation button, .team-tree button { width: 144px; font-size: 12px; padding: 0 8px; gap: 4px; }
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
+  .summary .meter-line + .gauge + .meter-line { margin: 0; }
+  .summary .gauge { grid-row: 2; }
+  .chat-panel .chat-log { min-height: 420px; }
+  .notice { bottom: 56px; }
+  .panel:not(.overview-card) { padding: 12px; }
+}
+@media (max-width: 380px) {
+  .overview-card { padding-inline: 12px; }
+  .icon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .roster-entry .generation, .detail-name .generation { width: 44px; }
+  .status-tag { width: 54px; }
+}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="topline">
+    <div class="brand">
+      <span class="emblem" aria-hidden="true"></span>
+      <span>GYUMU-UI</span>
+    </div>
+    <div class="search-wrap">
+      <label class="search-box"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+        <input type="search" id="global-search" aria-label="エージェント格・ボディ・機械・チームを検索" aria-controls="search-results" autocomplete="off" placeholder="エージェント格・ボディ・機械・チームを検索">
+      </label>
+      <div class="search-results" id="search-results" aria-label="検索結果" hidden></div>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="icon-button" id="notification" data-icon="bell" data-action="notifications" data-tip="OSC 7501 通知" aria-label="OSC 7501 通知"></button>
+      <button type="button" class="icon-button" id="motion-toggle" data-icon="switch" data-action="motion" role="switch" aria-checked="false" data-tip="モーション軽減を切替" aria-label="モーション軽減を切替"></button>
+      <div class="window-controls" aria-label="ウインドウ操作">
+        <button type="button" class="icon-button" data-icon="minimize" data-action="window-minimize" data-tip="最小化" aria-label="最小化"></button>
+        <button type="button" class="icon-button" data-icon="expand" data-action="window-expand" data-tip="全画面" aria-label="全画面"></button>
+        <button type="button" class="icon-button" data-icon="close" data-action="window-close" data-tip="閉じる" aria-label="閉じる"></button>
+      </div>
+    </div>
+  </div>
+</header>
+<div id="workspace" class="shell">
+  <aside class="sidebar">
+    <h2 class="sidebar-heading">メニュー</h2>
+    <nav class="navigation" id="main-tabs" aria-label="メインメニュー"></nav>
+    <section class="team-nav" aria-labelledby="teams-title">
+      <div class="panel-title"><h2 id="teams-title">チーム</h2><button type="button" class="icon-button" data-icon="add" data-action="add-team" data-tip="チーム追加" aria-label="チーム追加"></button></div>
+      <div class="team-tree" id="team-tree"></div>
+    </section>
+    <div id="secretary" class="secretary-slot"></div>
+    <footer class="sidebar-footer">
+      <section id="summary" class="summary" aria-label="稼働サマリ"></section>
+      <div id="sidebar-versions" class="sidebar-versions" aria-label="バージョン"></div>
+    </footer>
+  </aside>
+  <main id="screen"></main>
+</div>
+<div id="window-reopen" hidden><button type="button" data-action="window-restore">GYUMU-UI を開く</button></div>
+<div id="notice" class="notice" role="status"></div>
+<dialog id="secretary-panel" class="secretary-panel frame" aria-labelledby="secretary-title"></dialog>
+<dialog id="modal" class="frame" aria-labelledby="modal-title">
+  <form id="modal-form" class="dialog-fields window-content">
+    <div class="panel-title">
+      <h2 class="section-label" id="modal-title"></h2>
+      <button type="button" class="icon-button" data-icon="close" data-action="close-modal" data-tip="閉じる" aria-label="閉じる"></button>
+    </div>
+    <div id="modal-content"></div>
+    <div class="actions" id="modal-footer" hidden>
+      <button type="submit" class="primary" id="modal-submit">保存</button>
+    </div>
+  </form>
+</dialog>
+<script nonce="GYUMU_NONCE">
+"use strict";
+let versions = {};
+const slimeStateFiles = { IDLE: "idle", ASK: "ask", RUNNING: "running", STOP: "stop" };
+const sprites = {
+  base: ["素体", "/assets/icons/base"],
+  universal: ["万能型", "/assets/icons/universal"],
+  manager: ["マネージャー", "/assets/icons/manager"]
+};
+const defaultAgentId = "default";
+const slots = [
+  ["AGENTS.md", "基本"],
+  ["SOUL.md", "ふるまい"],
+  ["MEMORY.md", "記憶"]
+];
+const providers = {
+  codex: ["gpt-5.3-codex", "gpt-5.2-codex"],
+  claude: ["sonnet", "opus"],
+  agy: ["gemini-3-pro", "gemini-3-flash"],
+  mock: []
+};
+const executionPermissions = {
+  allow_shell_launch: "独立シェル起動",
+  allow_inline_shell: "インラインシェル",
+  allow_subagents: "サブエージェント",
+  allow_auto_split: "自動分岐"
+};
+const statuses = {
+  ask: "確認待ち (ask)",
+  running: "稼働中 (running)", waiting: "待機中 (waiting)", blocked: "保留 (blocked)",
+  todo: "未着手 (todo)", done: "完了 (done)", cancelled: "中止 (cancelled)"
+};
+const iconSlots = {
+  base: ["基本アイコン", "基本アイコン"],
+  IDLE: ["IDLE", "待機中・未着手"],
+  RUNNING: ["RUNNING", "稼働中"],
+  ASK: ["ASK", "確認待ち"],
+  STOP: ["STOP", "保留・完了・中止"]
+};
+const machineStatuses = { running: "稼働中", waiting: "待機中", stopped: "停止" };
+const permissions = { read: "参照のみ", operate: "操作可", none: "なし" };
+const disconnectStatuses = ["blocked", "done", "cancelled"];
+const pixelPalette = ["#18223d", "#527786", "#f4cd72", "#e785a6", "#68bd96", "#fffdf5"];
+const libraryKinds = {
+  skills: { label: "スキル" },
+  tools: { label: "ツール" },
+  machines: { label: "機械" }
+};
+const equipmentKinds = ["skills", "tools"];
+const equipmentPageSize = 4;
+const toolKinds = ["CLI", "MCP", "内蔵"];
+const iconStorageKey = "gyumu-ui-icons-v1";
+const mediaStorageKey = "gyumu-ui-media-v1";
+const media = new Map();
+let mediaDatabase;
+let iconSettings = { icons: [], selections: {}, reducedMotion: false };
+try {
+  const saved = JSON.parse(localStorage.getItem(iconStorageKey));
+  if (Array.isArray(saved?.icons)) iconSettings = saved;
+} catch {}
+const machineOscStorageKey = "gyumu-ui-machine-osc-v1";
+const machineOscRules = new Map();
+try {
+  const entries = JSON.parse(localStorage.getItem(machineOscStorageKey)) ?? {};
+  for (const [id, rule] of Object.entries(entries)) {
+    if (typeof rule === "string") machineOscRules.set(id, rule);
+  }
+} catch {}
+const state = {
+  tab: "home", teams: [], agents: [], library: { skills: [], tools: [], machines: [] },
+  icons: iconSettings.icons, reducedMotion: Boolean(iconSettings.reducedMotion),
+  secretary: { chat: [], notes: [] }, unread: 0, loaded: false
+};
+const selectedSessions = new Map();
+const personaNotes = new Map();
+const policyDrafts = new Map();
+const terminals = new Map();
+const oscUnread = new Map();
+const startupOsc = [];
+const modelDrafts = new Map();
+const modelTimers = new Map();
+let slotIndex = 0;
+const equipmentPage = { skills: 0, tools: 0 };
+const libraryPage = { skills: 0, tools: 0, machines: 0 };
+const briefingPages = new Map();
+let renderedTab;
+let bodyView = "chat";
+let ptyTarget;
+let ptyAttachment;
+let ptyFailure;
+let permissionPage = 0;
+let machineActor = "operator";
+let secretaryDraft = "";
+let secretaryBusy = false;
+let modalHandler;
+let iconEditor;
+const drafts = new Map();
+const screen = document.querySelector("#screen");
+const notice = document.querySelector("#notice");
+const modal = document.querySelector("#modal");
+const modalContent = document.querySelector("#modal-content");
+const modalForm = document.querySelector("#modal-form");
+const modalTitle = document.querySelector("#modal-title");
+const modalFooter = document.querySelector("#modal-footer");
+const modalSubmit = document.querySelector("#modal-submit");
+const secretary = document.querySelector("#secretary");
+const secretaryPanel = document.querySelector("#secretary-panel");
+const workspace = document.querySelector("#workspace");
+const activeTeam = () => state.teams.find(team => team.id === state.activeTeam);
+const activeAgent = () => state.agents.find(agent => agent.id === state.activeAgent);
+const activeBody = () => activeTeam()?.bodies.find(body => body.id === activeTeam().selected);
+const activeMachine = () => activeTeam()?.machines.find(machine => machine.id === activeTeam().selected);
+const findBody = id => id && state.teams.flatMap(team => team.bodies).find(body => body.id === id);
+const isAttached = item => item != null && ptyAttachment === item.id && ptyTarget === item.id;
+const nextId = prefix => prefix + "-" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+const number = value => value.toLocaleString("en-US");
+const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[char]);
+
+let socket;
+let wsStatus = "CONNECTING";
+let reconnectDelay = 250;
+let refreshTimer;
+let refreshSerial = 0;
+let writePending = false;
+let lastSize = "";
+let toastTimer;
+const personaPath = id => "/api/personas/" + encodeURIComponent(id);
+const teamPath = id => "/api/teams/" + encodeURIComponent(id);
+const itemPath = (team, collection, id) => teamPath(team) + "/" + collection + "/" + encodeURIComponent(id);
+const libraryPath = (kind, id) => "/api/library/" + kind + (id ? "/" + encodeURIComponent(id) : "");
+const equipmentFields = { skills: "equipped_skill_ids", tools: "equipped_tool_ids" };
+const noteFields = ["common", "soul", "memory"];
+
+function announce(message) {
+  clearTimeout(toastTimer);
+  notice.textContent = message;
+  const dialog = modal.open ? modal : secretaryPanel.open ? secretaryPanel : null;
+  let dialogNotice = dialog?.querySelector(".notice");
+  if (dialog && !dialogNotice) {
+    dialogNotice = document.createElement("div");
+    dialogNotice.className = "notice";
+    dialogNotice.setAttribute("role", "status");
+    dialog.append(dialogNotice);
+  }
+  if (dialogNotice) dialogNotice.textContent = message;
+  toastTimer = setTimeout(() => {
+    notice.textContent = "";
+    if (dialogNotice) dialogNotice.textContent = "";
+  }, 5500);
+}
+
+function savePreferences(message) {
+  iconSettings.reducedMotion = state.reducedMotion;
+  try {
+    localStorage.setItem(iconStorageKey, JSON.stringify(iconSettings));
+    if (message) announce(message);
+  } catch {
+    announce("ブラウザーに設定を保存できませんでした。この画面を開いている間は保持されます。");
+  }
+}
+
+async function loadMedia() {
+  try {
+    mediaDatabase = await new Promise((resolve, reject) => {
+      const open = indexedDB.open(mediaStorageKey, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("media", { keyPath: "key" });
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+  } catch {
+    const entries = JSON.parse(localStorage.getItem(mediaStorageKey)) ?? {};
+    for (const [key, value] of Object.entries(entries)) media.set(key, value);
+    return;
+  }
+  const records = await new Promise((resolve, reject) => {
+    const read = mediaDatabase.transaction("media").objectStore("media").getAll();
+    read.onsuccess = () => resolve(read.result);
+    read.onerror = () => reject(read.error);
+  });
+  for (const { key, value } of records) media.set(key, value);
+}
+
+async function saveMedia(changes) {
+  if (mediaDatabase) {
+    await new Promise((resolve, reject) => {
+      const transaction = mediaDatabase.transaction("media", "readwrite");
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error);
+      const store = transaction.objectStore("media");
+      for (const [key, value] of changes) {
+        if (value === undefined) store.delete(key);
+        else store.put({ key, value });
+      }
+    });
+  } else {
+    const entries = { ...JSON.parse(localStorage.getItem(mediaStorageKey)), ...Object.fromEntries(changes) };
+    localStorage.setItem(mediaStorageKey, JSON.stringify(entries));
+  }
+  for (const [key, value] of changes) {
+    if (value === undefined) media.delete(key);
+    else media.set(key, value);
+  }
+}
+
+const personaIconKey = id => "persona-icons:" + id;
+const personaIcons = id => media.get(personaIconKey(id));
+const baseIcon = agent => personaIcons(agent.id)?.base ?? agent.icon;
+
+function bodyIconState(body) {
+  if (!body) return "IDLE";
+  if (disconnectStatuses.includes(body.status)) return "STOP";
+  if (body.status === "running" || body.subagentRunning || body.inlineShellRunning) return "RUNNING";
+  if (body.status === "ask" || body.briefings?.some(briefing => briefing.answer == null)) return "ASK";
+  return "IDLE";
+}
+
+function bodyIcon(body) {
+  const agent = state.agents.find(item => item.id === body.agentId);
+  if (!agent) return "base";
+  const iconState = bodyIconState(body);
+  return personaIcons(agent.id)?.[iconState] ?? baseIcon(agent);
+}
+
+function profileBody(agent) {
+  const selected = activeBody();
+  return selected?.agentId === agent.id ? selected
+    : activeTeam()?.bodies.find(item => item.agentId === agent.id)
+      ?? state.teams.flatMap(team => team.bodies).find(item => item.agentId === agent.id);
+}
+
+function profileIcon(agent) {
+  const body = profileBody(agent);
+  return body ? bodyIcon(body) : baseIcon(agent);
+}
+
+function profileIconState(agent) {
+  return bodyIconState(profileBody(agent));
+}
+
+async function request(path, method = "GET", data) {
+  const options = { method };
+  if (method === "POST" || method === "PUT") {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(data ?? {});
+  }
+  const response = await fetch(path, options);
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = result?.error ?? result?.message;
+    throw new Error("HTTP " + response.status + (typeof detail === "string" ? " " + detail : ""));
+  }
+  if (result === null) throw new Error("サーバーの応答を読み取れませんでした。");
+  return result;
+}
+
+function reportError(error, actionLabel = "処理") {
+  announce(actionLabel + "に失敗しました。 " + error.message);
+}
+
+function normalizePersona(summary) {
+  return {
+    ...summary, provider: summary.provider ?? "mock", model: summary.model ?? "",
+    icon: iconSettings.selections?.[summary.id] ?? summary.avatar ?? "base",
+    notes: personaNotes.get(summary.id),
+    skills: (summary.equipped_skill_ids ?? []).filter(id => libraryItem("skills", id)),
+    tools: (summary.equipped_tool_ids ?? []).filter(id => libraryItem("tools", id)),
+    gen: Math.max(1, ...state.teams.flatMap(team => team.bodies)
+      .filter(body => body.agentId === summary.id).map(body => body.gen))
+  };
+}
+
+function normalizeBriefing(briefing) {
+  return {
+    ...briefing, answer: briefing.selected ?? undefined,
+    visuals: briefing.visuals.filter(visual => Array.isArray(visual?.nodes))
+      .map(visual => ({ title: String(visual.title ?? "図解"), nodes: visual.nodes.slice(0, 3)
+        .map(node => Array.isArray(node) ? [node[0] ?? "", node[1] ?? ""] : [String(node), ""]) })),
+    options: briefing.options.map(option => Array.isArray(option) ? option
+      : typeof option === "string" ? [option, ""] : [option.label, option.description ?? ""])
+  };
+}
+
+function applyWorkspace(data) {
+  versions = { ...data.versions, ...versions };
+  state.library = Object.fromEntries(Object.keys(libraryKinds).map(kind => [kind, data.library[kind].map(item => ({
+    ...item, name: item.name ?? item.id, description: item.description ?? "",
+    whenToUse: item.when_to_use ?? "", type: item.kind ?? "CLI", oscRule: item.osc_rule ?? item.oscRule
+  }))]));
+  state.teams = data.teams.map(team => {
+    const bodies = team.bodies.map(body => {
+      const storedIds = new Set(body.chat.map(entry => entry.id));
+      const replies = findBody(body.id)?.chat.filter(entry => entry.id && !entry.human && !storedIds.has(entry.id)) ?? [];
+      return {
+        ...body, chat: [...body.chat, ...replies], agentId: body.persona_id, gen: body.generation, sessionId: body.id,
+        briefings: team.briefings.filter(item => item.body_id === body.id).map(normalizeBriefing)
+      };
+    });
+    const machines = team.machines.map(machine => ({
+      ...machine, status: machine.status ?? "stopped", grants: machine.permissions ?? {},
+      unread: (machine.unread ?? 0) + (oscUnread.get(machine.id) ?? 0),
+      runningCommand: machine.command ?? "", sessionId: machine.id,
+      oscRule: machineOscRules.get(machine.id) ?? machine.osc_rule ?? machine.oscRule
+        ?? state.library.machines.find(template => template.command === machine.command)?.oscRule
+    }));
+    const selected = [...bodies, ...machines].find(item => item.id === selectedSessions.get(team.id))
+      ?? bodies[0] ?? machines[0];
+    if (selected) selectedSessions.set(team.id, selected.id);
+    return { ...team, bodies, machines, selected: selected?.id,
+      artifacts: team.artifacts.map(artifact => ({
+        ...artifact, sourceId: artifact.body_id
+      }))
+    };
+  });
+  state.agents = data.personas.map(normalizePersona);
+  state.secretary = data.secretary;
+  state.unread = data.unread_notifications;
+  const targets = new Set(state.teams.flatMap(team => [...team.bodies, ...team.machines].map(item => item.id)));
+  for (const id of oscUnread.keys()) if (!targets.has(id)) oscUnread.delete(id);
+  if (!activeTeam()) state.activeTeam = state.teams[0]?.id;
+  if (!activeAgent()) state.activeAgent = state.agents[0]?.id;
+  if (!activeTeam()?.bodies.some(body => body.id === machineActor)) machineActor = "operator";
+  state.loaded = true;
+  for (const { target, payload } of startupOsc.splice(0)) countOscNotification(target, payload);
+}
+
+async function refreshWorkspace() {
+  const serial = ++refreshSerial;
+  try {
+    const data = await request("/api/workspace");
+    if (serial !== refreshSerial) return;
+    applyWorkspace(data);
+    render(undefined, true);
+    if (state.tab === "agents") await loadPersonaNotes(activeAgent(), serial);
+    if (secretaryPanel.open && !secretaryBusy) updateSecretaryChat();
+    refreshDiffComments();
+  } catch (error) {
+    if (serial === refreshSerial) reportError(error, "ワークスペースの取得");
+  }
+}
+
+async function loadPersonaNotes(agent, serial = refreshSerial) {
+  if (!agent) return;
+  try {
+    const detail = await request(personaPath(agent.id));
+    if (serial !== refreshSerial || activeAgent() !== agent) return;
+    agent.notes = noteFields.map(key => detail[key]);
+    personaNotes.set(agent.id, agent.notes);
+    if (state.tab === "agents") render(undefined, true);
+  } catch (error) {
+    if (activeAgent() === agent && serial === refreshSerial) reportError(error, "テキストスロットの取得");
+  }
+}
+
+async function write(path, method, data, after, message) {
+  if (writePending) {
+    announce("保存中です。完了後にもう一度操作してください。");
+    return false;
+  }
+  writePending = true;
+  try {
+    const result = await request(path, method, data);
+    if (result.delivered === false) {
+      announce("指示を配送できませんでした。ボディの状態と CLI の接続を確認してください。");
+      return false;
+    }
+    ++refreshSerial;
+    after?.(result);
+    await refreshWorkspace();
+    if (message) announce(message);
+    return true;
+  } catch (error) {
+    reportError(error, "変更の保存");
+    return false;
+  } finally {
+    writePending = false;
+  }
+}
+
+function updatePersona(agent, config, after, message) {
+  return write(personaPath(agent.id), "PUT", { config }, after, message);
+}
+
+function scheduleModelSave(id) {
+  clearTimeout(modelTimers.get(id));
+  modelTimers.set(id, setTimeout(() => {
+    modelTimers.delete(id);
+    const agent = state.agents.find(item => item.id === id);
+    const value = modelDrafts.get(id);
+    if (!agent || value === undefined) return;
+    if (writePending) {
+      scheduleModelSave(id);
+      return;
+    }
+    const model = value.trim();
+    if (model === agent.model) {
+      modelDrafts.delete(id);
+      return;
+    }
+    updatePersona(agent, { model }, () => {
+      if (modelDrafts.get(id) === value) modelDrafts.delete(id);
+    });
+  }, 500));
+}
+
+function terminalBuffer(target) {
+  if (!terminals.has(target)) terminals.set(target, { output: "", osc: [] });
+  return terminals.get(target);
+}
+
+function bodySessionRunning(body) {
+  return !disconnectStatuses.includes(body.status);
+}
+
+function sendWS(message) {
+  if (socket?.readyState !== WebSocket.OPEN || wsStatus !== "CONNECTED") return false;
+  socket.send(JSON.stringify(message));
+  return true;
+}
+
+function syncPTY() {
+  const visible = state.tab === "party" && !workspace.hidden && !workspace.inert &&
+    !document.hidden && !modal.open && !secretaryPanel.open;
+  const machine = visible ? activeMachine() : undefined;
+  const body = visible && !machine && bodyView === "pty" ? activeBody() : undefined;
+  const target = machine && machine.status !== "stopped" && machineAccess(machine) !== "none" ? machine.id :
+    body && bodySessionRunning(body) ? body.id : undefined;
+  if (target === ptyTarget) return false;
+  if (ptyTarget) sendWS({ type: "pty.detach" });
+  ptyTarget = undefined;
+  ptyAttachment = undefined;
+  ptyFailure = undefined;
+  lastSize = "";
+  if (target && sendWS({ type: "pty.attach", target })) ptyTarget = target;
+  return true;
+}
+
+function ptyStatus(session) {
+  return isAttached(session) ? "WS PTY: ATTACHED (ConPTY)" :
+    ptyFailure && session?.id === ptyTarget ? "PTY: " + ptyFailure :
+    ptyTarget && session?.id === ptyTarget ? "PTY: ATTACHING" : "PTY: detached";
+}
+
+function updateConnection() {
+  const session = activeMachine() || activeBody();
+  const status = screen.querySelector("[data-ws-status]");
+  if (status) status.textContent = "WS: " + wsStatus;
+  const pty = screen.querySelector("[data-pty-status]");
+  if (pty) pty.textContent = ptyStatus(session);
+  const writable = isAttached(session) && (!activeMachine() || machineAccess(session) === "operate");
+  screen.querySelectorAll("#terminal-input, #terminal-form button, #machine-form button")
+    .forEach(input => { input.disabled = !writable; });
+  const oscTest = screen.querySelector('[data-action="machine-osc"]');
+  if (oscTest) oscTest.disabled = !writable;
+}
+
+function resizePTY() {
+  const terminal = screen.querySelector(".terminal");
+  if (!ptyAttachment || ptyAttachment !== ptyTarget || !terminal?.clientWidth) return;
+  const style = getComputedStyle(terminal);
+  const fontSize = parseFloat(style.fontSize);
+  const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const cols = Math.max(1, Math.min(500, Math.floor((terminal.clientWidth - padding) / (fontSize * 0.6))));
+  const rows = Math.max(1, Math.min(300, Math.floor((terminal.clientHeight - vertical) / (parseFloat(style.lineHeight) || fontSize * 1.4))));
+  const size = cols + "x" + rows;
+  if (size !== lastSize && sendWS({ type: "pty.resize", cols, rows })) lastSize = size;
+}
+
+function updateLog(log, text) {
+  if (!log) return;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+  const top = log.scrollTop;
+  log.textContent = text;
+  log.scrollTop = atEnd ? log.scrollHeight : top;
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (writePending) scheduleRefresh();
+    else refreshWorkspace();
+  }, 120);
+}
+
+function countOscNotification(target, payload) {
+  const machine = state.teams.flatMap(team => team.machines).find(item => item.id === target);
+  if (!matchesOscRule(machineOscRules.get(target) ?? machine?.oscRule, payload)) return;
+  oscUnread.set(target, (oscUnread.get(target) ?? 0) + 1);
+  if (machine) machine.unread++;
+  updateNotifications();
+  if (machine && state.tab === "party" && activeMachine()?.id === target && !modal.open) {
+    const actions = screen.querySelector(".machine-actions");
+    if (actions && !actions.querySelector('[data-action="machine-read"]')) {
+      actions.insertAdjacentHTML("beforeend", iconAction("machine-read", "check", "OSC 7501 新着を確認"));
+    }
+  }
+}
+
+function onSocketMessage(event) {
+  let message;
+  try { message = JSON.parse(event.data); } catch { return; }
+  const { type, target } = message;
+  switch (type) {
+    case "hello":
+      wsStatus = "CONNECTED";
+      versions = { gyumu: message.gyumu_version, ui: message.ui_version };
+      reconnectDelay = 250;
+      syncPTY();
+      updateConnection();
+      renderVersions();
+      scheduleRefresh();
+      break;
+    case "state.changed":
+      scheduleRefresh();
+      break;
+    case "pty.attached":
+      if (target !== ptyTarget) break;
+      ptyAttachment = target;
+      ptyFailure = undefined;
+      updateConnection();
+      resizePTY();
+      break;
+    case "pty.exit":
+      if (target !== ptyTarget) break;
+      ptyAttachment = undefined;
+      ptyFailure = "EXITED";
+      updateConnection();
+      announce("端末セッションが終了しました。");
+      break;
+    case "pty.detached":
+      if (target === ptyAttachment) ptyAttachment = undefined;
+      if (target === ptyTarget && message.reason === "session_stopped") ptyFailure = "ERROR";
+      updateConnection();
+      break;
+    case "pty.out": {
+      if (target !== ptyTarget) break;
+      const buffer = terminalBuffer(target);
+      buffer.output = ((message.snapshot ? "" : buffer.output) + message.data).slice(-262144);
+      updateLog(screen.querySelector(".terminal"), buffer.output || "端末出力はまだありません。");
+      break;
+    }
+    case "chat.reply": {
+      const body = findBody(target);
+      if (!body) {
+        scheduleRefresh();
+        break;
+      }
+      const { entry } = message;
+      if (body.chat.some(item => item.id === entry.id)) break;
+      body.chat.push(entry);
+      if (state.tab === "party" && bodyView === "chat" && activeBody()?.id === target) {
+        const log = screen.querySelector("#body-chat-log");
+        if (log) {
+          const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+          log.insertAdjacentHTML("beforeend", chatMessage(entry, body, activeTeam()));
+          if (atEnd) log.scrollTop = log.scrollHeight;
+        }
+      }
+      break;
+    }
+    case "osc": {
+      const protocol = { osc7501: "7501", osc7577: "7577" }[message.protocol];
+      if (!protocol || typeof target !== "string") break;
+      const { osc } = terminalBuffer(target);
+      osc.push(protocol + "  " + message.payload);
+      if (osc.length > 100) osc.shift();
+      if (state.tab === "party" && target === (activeMachine() || activeBody())?.id) {
+        updateLog(screen.querySelector(".osc-strip pre"), osc.join("\n"));
+      }
+      if (protocol === "7501") {
+        if (state.loaded) countOscNotification(target, message.payload);
+        else {
+          startupOsc.push({ target, payload: message.payload });
+          if (startupOsc.length > 100) startupOsc.shift();
+        }
+      }
+      break;
+    }
+    case "pty.error":
+      if (ptyTarget) {
+        ptyAttachment = undefined;
+        ptyFailure = "ERROR";
+        updateConnection();
+        announce("端末を操作できませんでした。 " + message.message);
+      }
+      break;
+  }
+}
+
+function connectWS() {
+  const connection = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  socket = connection;
+  connection.addEventListener("message", onSocketMessage);
+  connection.addEventListener("close", () => {
+    wsStatus = "RECONNECTING";
+    ptyTarget = undefined;
+    ptyAttachment = undefined;
+    ptyFailure = undefined;
+    lastSize = "";
+    updateConnection();
+    setTimeout(connectWS, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 10000);
+  });
+}
+
+function command(agent) {
+  if (agent.cli_preview) return agent.cli_preview;
+  const model = (agent.model ?? "").trim();
+  const argument = /^[\w./:-]+$/.test(model) ? model : "'" + model.replace(/'/g, "'\\''") + "'";
+  return (agent.provider ?? "—") + (model ? " --model " + argument : "");
+}
+
+function usageCondition(item) {
+  return item.whenToUse || "使用条件が未設定です。";
+}
+
+function spriteArt(key, draftIcon, iconState = "IDLE") {
+  if (key === "machine") return `<img class="machine-art" src="data:image/png;base64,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" alt="">`;
+  const entry = Object.hasOwn(sprites, key) ? sprites[key] : undefined;
+  const custom = draftIcon ?? media.get(key) ?? state.icons.find(icon => icon.id === key);
+  if (!entry && custom) return '<img src="' + escape(custom.src) + '" alt="">';
+  const stateFile = Object.hasOwn(slimeStateFiles, iconState) ? slimeStateFiles[iconState] : "idle";
+  const prefix = (entry || sprites.base)[1];
+  return `<img class="slime-art" src="${prefix}-${stateFile}.gif" alt="">`;
+}
+
+const sprite = (key, draftIcon, iconState) => '<span class="sprite">' + spriteArt(key, draftIcon, iconState) + '</span>';
+const action = (name, label, attributes = "") =>
+  `<button type="button" data-action="${name}" ${attributes}>${label}</button>`;
+const utilityIcons = {
+  bell: '<path d="M4 12.5H3l1.5-2v-4a4.5 4.5 0 0 1 9 0v4l1.5 2H4Zm3 2.5h4"/>',
+  nametag: '<path d="M2.5 3.5h13v11h-13zM5 11.5v-1.25h4v1.25m1.5-4h3m-3 3h3"/><circle cx="7" cy="7.25" r="1.25"/>',
+  user: '<circle cx="9" cy="5.5" r="2.5"/><path d="M3.5 15v-1.5a5.5 5.5 0 0 1 11 0V15z"/>',
+  switch: '<path d="M1.5 5.5h15v7h-15z"/><path class="switch-thumb" d="M3.5 7.5h3v3h-3z"/>',
+  minimize: '<path d="M3 12.5h12"/>',
+  expand: '<path d="M3.5 3.5h11v11h-11z"/>',
+  close: '<path d="m4 4 10 10M14 4 4 14"/>',
+  add: '<path d="M9.5 3v12M3.5 9h12"/>',
+  machine: '<path d="M2.5 3.5h13v9h-13zM9 12.5V15m-4 0h8M4.5 6l2 2-2 2m4 0h4"/>',
+  status: '<path d="M2 5.5h13m-3-3 3 3-3 3M16 12.5H3m3-3-3 3 3 3"/>',
+  generation: '<path d="M14.5 7A5.7 5.7 0 1 0 15 11M15 2.5V7h-4.5"/>',
+  osc: '<path d="M1 9.5h4l2-4 2 8 2-4h6"/>',
+  check: '<path d="m3.5 9 3.5 3.5L15 5"/>',
+  copy: '<path d="M6.5 6.5h8v8h-8zM11.5 6.5v-3h-8v8h3"/>',
+  delete: '<path d="M3 4.5h12M7 4.5v-2h4v2M5 6v9h8V6M7.5 7v6m3-6v6"/>',
+  summon: '<path d="M10 3.5h5.5v11H10M2 9h10M8 5l4 4-4 4"/>',
+  preview: '<path d="M1.5 9S4.5 4.5 9 4.5 16.5 9 16.5 9 13.5 13.5 9 13.5 1.5 9 1.5 9Z"/><circle cx="9" cy="9" r="2"/>',
+  previous: '<path d="M11.5 4.5 6 9l5.5 4.5z"/>',
+  next: '<path d="M6.5 4.5 12 9l-5.5 4.5z"/>',
+  edit: '<path d="m3 12 9-9 3 3-9 9H3zm7-7 3 3"/>',
+  upload: '<path d="M9 12V2.5m-4 4 4-4 4 4M3.5 10v5.5h11V10"/>'
+};
+const utilityIcon = name => `<svg class="icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">${utilityIcons[name]}</svg>`;
+const iconAction = (name, icon, label, attributes = "", classes = "") => action(name, utilityIcon(icon),
+  `class="icon-button ${classes}" data-tip="${escape(label)}" aria-label="${escape(label)}" ${attributes}`);
+const actionData = ({ dataset: { tip, icon, ...data } }) => data;
+document.querySelectorAll(".icon-button[data-icon]").forEach(button => {
+  button.innerHTML = utilityIcon(button.dataset.icon);
+});
+const tabButton = (name, label, selected, value, attributes = "") =>
+  action(name, label,
+    `class="tab" aria-pressed="${selected}" data-value="${value}" ${attributes}`);
+const generation = item => `<span class="generation">GEN ${item.gen}</span>`;
+const bodyBadgeStatus = body => {
+  const state = bodyIconState(body);
+  return state === "RUNNING" ? "running" : state === "ASK" ? "ask" : body.status;
+};
+const shortStatus = body => (statuses[bodyBadgeStatus(body)] || "").split(" ")[0];
+const statusBadge = (status, label) => `<span class="status-tag" data-status="${status}"><span>${label}</span></span>`;
+const renameButton = kind => iconAction("rename", "edit", "名前を変更", `data-kind="${kind}"`);
+const deleteButton = (kind, label, disabled = false) =>
+  iconAction("delete-" + kind, "delete", label + "を削除", `aria-disabled="${disabled}"`);
+
+function sessionName(item, machine, heading = false) {
+  const tag = heading ? "h2" : "span";
+  return `${sprite(machine ? "machine" : bodyIcon(item), undefined, machine ? undefined : bodyIconState(item))}
+    <${tag} class="entry-name" title="${escape(item.name)}">${escape(item.name)}</${tag}>
+    ${machine ? "" : generation(item)}`;
+}
+
+function unreadIndicator() {
+  return `<span class="slot-indicator" data-tip="OSC 7501 未読通知あり" aria-label="OSC 7501 未読通知あり" role="img" tabindex="0">${utilityIcon("bell")}</span>`;
+}
+
+function sessionSlots(item, machine) {
+  return `${machine && item.unread ? unreadIndicator() : ""}
+    ${iconAction("copy-session", "nametag", "セッションIDをコピー: " + item.sessionId, `data-session="${escape(item.sessionId)}"`)}`;
+}
+
+function sessionHeading(item, machine) {
+  const label = machine ? machineStatuses[item.status] : shortStatus(item);
+  return `<div class="detail-heading">
+    <div class="detail-name">${sessionName(item, machine, true)}</div>
+    <div class="heading-actions">
+      ${statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
+    </div>
+  </div>`;
+}
+
+function rosterEntry(item, team, type, home) {
+  const machine = type === "machine";
+  const label = machine ? machineStatuses[item.status] : shortStatus(item);
+  const target = `data-team="${escape(team.id)}" data-id="${escape(item.id)}"`;
+  const selected = !home && team.selected === item.id;
+  return `<li class="roster-row${selected ? " selected" : ""}">
+    ${action(machine ? "open-machine" : "open-body", sessionName(item, machine), `class="roster-entry" ${target} ${home ? "" : `aria-pressed="${selected}"`}`)}
+    <div class="heading-actions">
+      ${home && !machine
+        ? action("open-pty", label, `class="status-tag" data-status="${bodyBadgeStatus(item)}" ${target} aria-label="${escape(item.name)}のCLIを開く（${label}）" title="CLI を開く"`)
+        : statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
+      ${sessionSlots(item, machine)}
+    </div>
+  </li>`;
+}
+
+function roster(team, type, home = false) {
+  const machine = type === "machine";
+  const items = machine ? team.machines : team.bodies;
+  return `<div class="roster-group">
+    <div class="panel-title"><h3>${machine ? "機械（シェル）" : "ボディ（LLM）"}</h3>
+      ${home ? "" : iconAction(machine ? "add-machine" : "summon-picker", machine ? "machine" : "add", machine ? "機械を追加" : "ボディを追加", "", "primary")}
+    </div>
+    ${items.length ? `<ul class="menu-list">${items.map(item => rosterEntry(item, team, type, home)).join("")}</ul>` : '<p class="empty small">登録なし</p>'}
+  </div>`;
+}
+
+function homeScreen() {
+  const bodyRows = Math.max(0, ...state.teams.map(team => team.bodies.length));
+  return `<div class="page-title"><h1>全チーム</h1><span class="small count">${state.teams.length} チーム</span></div>
+    <div class="overview-grid" data-body-rows="${bodyRows}">${state.teams.map(team => `<section class="panel frame overview-card">
+      <div class="panel-title"><h2 class="section-label" title="${escape(team.name)}">${escape(team.name)}</h2>
+        ${action("open-team", "チームへ入る ▶", `data-team="${escape(team.id)}" aria-label="${escape(team.name)}のチームへ入る"`)}
+      </div>
+      ${roster(team, "body", true)}${roster(team, "machine", true)}
+    </section>`).join("")}</div>`;
+}
+
+function gauge(label, percentage, detail) {
+  return `<div class="meter-line"><strong>${label}</strong><span class="small">${detail}</span></div>
+    <div class="gauge" role="meter" aria-label="${label}" ${detail.startsWith("未取得") ? 'aria-valuetext="未取得"' : `aria-valuenow="${percentage}"`} aria-valuemin="0" aria-valuemax="100"><span data-width="${percentage}"></span></div>`;
+}
+
+function meters(item) {
+  const limit = (item.limits ?? state.agents.find(agent => agent.id === item.agentId)?.limits)?.context_pack_tokens_estimated;
+  return `<div class="meters">
+    <div>${gauge("Context", 0, limit ? "未取得 / " + number(limit) + " tok" : "未取得")}</div>
+    <div>${gauge("Usage", 0, "未取得")}</div>
+  </div>`;
+}
+
+const navItems = [
+  ["home", "全チーム", "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"],
+  ["party", "チーム操作", "M3 5h18v14H3zm4 4 3 3-3 3m6 0h4"],
+  ["agents", "エージェント格", "M4 20v-3l4-3h8l4 3v3zM8 4h8v7H8z"],
+  ["library", "ライブラリ", "M4 3h7v18H4zm9 0h7v18h-7zM6 7h3m6 0h3"],
+  ["guide", "GYUMUとは", "M4 3h16v18H4zm7 8h1v6m0-11v2m-2 9h4"]
+];
+const lineIcon = (path) => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="${path}"/></svg>`;
+const unreadItems = () => state.teams.flatMap(team => [
+  ...team.machines.filter(machine => machine.unread).map(item => ({ team, item, machine: true, unread: item.unread })),
+  ...team.bodies.filter(body => oscUnread.get(body.id)).map(item => ({ team, item, machine: false, unread: oscUnread.get(item.id) }))
+]);
+
+function renderChrome() {
+  document.documentElement.dataset.motion = state.reducedMotion ? "reduce" : "normal";
+  const motionToggle = document.querySelector("#motion-toggle");
+  motionToggle.setAttribute("aria-checked", motionReduced());
+  motionToggle.setAttribute("aria-disabled", motionPreference.matches);
+  motionToggle.dataset.tip = motionPreference.matches ? "モーション軽減を切替（OSの設定を使用中）" : "モーション軽減を切替";
+  document.querySelector("#main-tabs").innerHTML = navItems.map(([id, label, icon]) =>
+    action("main-tab", lineIcon(icon) + `<span class="button-label">${label}</span>`,
+      `data-value="${id}" aria-pressed="${id === state.tab}" ${id === "library" ? 'data-tip="スキル・ツール・機械の登録と管理"' : ""}`)).join("");
+  const teamTree = document.querySelector("#team-tree");
+  const teamScroll = teamTree.scrollTop;
+  teamTree.innerHTML = state.teams.map(team =>
+    action("open-team", `<span class="button-label">${escape(team.name)}</span>`, `data-team="${escape(team.id)}" aria-pressed="${state.tab === "party" && team.id === state.activeTeam}"`)).join("");
+  teamTree.scrollTop = teamScroll;
+  updateNotifications();
+  const summary = ["bodies", "machines"].map((key, index) => {
+    const items = state.teams.flatMap(team => team[key]);
+    const running = items.filter(item => item.status === "running").length;
+    const percentage = items.length ? Math.round(100 * running / items.length) : 0;
+    return gauge(index === 0 ? "稼働ボディ" : "稼働機械", percentage, `${running}/${items.length}`);
+  });
+  const container = document.querySelector("#summary");
+  container.innerHTML = summary.join("");
+  applyLayoutValues(container);
+  renderVersions();
+}
+
+function renderVersions() {
+  document.querySelector("#sidebar-versions").innerHTML = `<span>GYUMU ${escape(versions.gyumu ?? "—")}</span><span>GYUMU-UI ${escape(versions.ui ?? "—")}</span>`;
+  const guide = screen.querySelector("[data-versions]");
+  if (guide) guide.textContent = "CLI 本体 GYUMU " + (versions.gyumu ?? "—") + " / GUI ラッパー GYUMU-UI " + (versions.ui ?? "—");
+}
+
+function updateNotifications() {
+  const count = state.unread + [...oscUnread.values()].reduce((total, unread) => total + unread, 0);
+  const notification = document.querySelector("#notification");
+  notification.innerHTML = utilityIcon("bell") + `<span class="notification-count" ${count ? "" : "hidden"} aria-hidden="true">${count > 99 ? "99+" : count}</span>`;
+  notification.dataset.tip = `OSC 7501 通知（未読 ${count} 件）`;
+  notification.setAttribute("aria-label", notification.dataset.tip);
+  for (const entry of document.querySelectorAll('.roster-entry[data-action="open-machine"]')) {
+    const machine = state.teams.find(team => team.id === entry.dataset.team)?.machines.find(item => item.id === entry.dataset.id);
+    const slots = entry.parentElement.querySelector(".heading-actions");
+    if (machine?.unread && slots && !slots.querySelector(".slot-indicator")) {
+      slots.querySelector('[data-action="copy-session"]')?.insertAdjacentHTML("beforebegin", unreadIndicator());
+    }
+  }
+}
+
+function applyLayoutValues(root) {
+  root.querySelectorAll("[data-width]").forEach(bar => { bar.style.width = bar.dataset.width + "%"; });
+  root.querySelectorAll("[data-body-rows]").forEach(grid => grid.style.setProperty("--body-rows", grid.dataset.bodyRows));
+}
+
+function render(preferredFocus, preserve = false) {
+  const current = document.activeElement;
+  const focusData = current instanceof HTMLButtonElement && current.dataset.action ? actionData(current) : null;
+  const keepFocus = preserve && screen.contains(current) && current.id;
+  const selection = keepFocus && typeof current.selectionStart === "number"
+    ? [current.selectionStart, current.selectionEnd, current.selectionDirection] : null;
+  const regions = ".terminal, .chat-log, .osc-strip pre, .slot-editor, .agent-list, .artifact-list, .party-roster, .party-detail";
+  const positions = preserve ? [...screen.querySelectorAll(regions)].map(node =>
+    ({ top: node.scrollTop, left: node.scrollLeft, atEnd: node.hasAttribute("data-scroll-end") &&
+      node.scrollHeight - node.scrollTop - node.clientHeight < 8 })) : [];
+  const scrollTop = screen.scrollTop;
+  syncPTY();
+  renderChrome();
+  screen.dataset.tab = state.tab;
+  screen.innerHTML = (state.loaded ? { home: homeScreen, agents: agentsScreen, party: partyScreen, library: libraryScreen, guide: guideScreen }[state.tab]()
+    : `<p class="empty">ワークスペースを取得しています。 ${action("retry-workspace", "再取得")}</p>`) +
+    (state.loaded && state.tab === "party" ? "" : connectionStatus());
+  applyLayoutValues(screen);
+  screen.scrollTop = renderedTab === state.tab ? scrollTop : 0;
+  renderedTab = state.tab;
+  screen.querySelectorAll(regions).forEach((node, index) => {
+    const position = positions[index];
+    if (position) {
+      node.scrollTop = position.atEnd ? node.scrollHeight : position.top;
+      node.scrollLeft = position.left;
+    } else if (node.hasAttribute("data-scroll-end")) node.scrollTop = node.scrollHeight;
+  });
+  if (keepFocus && !modal.open && !secretaryPanel.open) {
+    const replacement = document.getElementById(keepFocus);
+    replacement?.focus({ preventScroll: true });
+    if (selection) replacement?.setSelectionRange(...selection);
+  } else if (preferredFocus) {
+    screen.querySelector(preferredFocus)?.focus();
+  } else if (focusData && !modal.open && !secretaryPanel.open) {
+    Array.from(document.querySelectorAll("button[data-action]")).find(button =>
+      Object.entries(focusData).every(([key, value]) => button.dataset[key] === value) && !button.disabled)?.focus({ preventScroll: preserve });
+  }
+  updateConnection();
+  requestAnimationFrame(resizePTY);
+  refreshTooltip();
+}
+
+function pager(actionName, page, count, label, attributes = "") {
+  return `<div class="pager">
+    <div class="actions" aria-label="${label}のページ">
+      ${iconAction(actionName, "previous", label + "の前のページ", `data-value="-1" aria-disabled="${page === 0}" ${attributes}`)}
+      <span aria-live="polite">${page + 1} / ${count}</span>
+      ${iconAction(actionName, "next", label + "の次のページ", `data-value="1" aria-disabled="${page + 1 === count}" ${attributes}`)}
+    </div>
+  </div>`;
+}
+
+const libraryTarget = (kind, item) => `data-kind="${kind}" data-id="${escape(item.id)}"`;
+const libraryItem = (kind, id) => state.library[kind].find(item => item.id === id);
+
+function usageConditionDetail(item) {
+  return `<p class="usage-condition"><strong>いつ使うか（使用条件）</strong>${escape(usageCondition(item))}</p>`;
+}
+
+function equipmentToggle(agent, kind, item) {
+  return action("toggle-equipment", '<span class="equipment-check" aria-hidden="true"></span>',
+    `class="equipment-toggle" role="checkbox" aria-checked="${agent?.[kind].includes(item.id) ?? false}" aria-label="${escape(item.name)}の装備" data-tip="装備を切替" ${libraryTarget(kind, item)} ${agent ? "" : "disabled"}`);
+}
+
+function openEquipmentDetail(kind, id) {
+  const item = libraryItem(kind, id);
+  if (!item) return;
+  const agent = activeAgent();
+  const { label } = libraryKinds[kind];
+  const target = libraryTarget(kind, item);
+  const machine = kind === "machines";
+  const category = machine ? item.category : item.type;
+  openModal(item.name, `${kind === "skills" ? "" : `<p class="small">種別　${label}${category ? " · " + escape(category) : ""}</p>`}
+    <div class="equipment-detail-actions">
+      ${machine ? "" : `<span>${agent ? "装備　" + escape(agent.name) : "装備先のエージェント格がありません"}</span>${equipmentToggle(agent, kind, item)}`}
+      ${action("edit-library-item", "ライブラリで編集", `class="equipment-edit" ${target}`)}
+      ${state.tab === "library" ? iconAction("delete-library-item", "delete", label + "を削除", target) : ""}
+    </div>
+    ${usageConditionDetail(item)}
+    ${machine ? oscSettingsDetail(item.oscRule) : ""}
+    ${kind === "skills"
+      ? `<div><h3>SKILL.md 本文</h3><pre>${escape(item.body)}</pre></div>`
+      : `<div><h3>コマンド</h3><pre>${escape(item.command)}</pre></div><p class="detail-text">${escape(item.description)}</p>`}`);
+}
+
+function commandWindows(agent, inLibrary = false) {
+  const pages = inLibrary ? libraryPage : equipmentPage;
+  const kinds = inLibrary ? Object.keys(libraryKinds) : equipmentKinds;
+  return `<div class="command-grid">${kinds.map(kind => {
+    const { label } = libraryKinds[kind];
+    const items = state.library[kind];
+    const count = Math.max(1, Math.ceil(items.length / equipmentPageSize));
+    const page = pages[kind] = Math.min(pages[kind], count - 1);
+    const visible = items.slice(page * equipmentPageSize, (page + 1) * equipmentPageSize);
+    return `<section class="panel frame">
+      <div class="panel-title"><h2 class="section-label entry-name">${label}${inLibrary ? "一覧" : ""}</h2>
+        ${inLibrary ? iconAction("edit-library-item", "add", label + "を登録", `data-kind="${kind}"`, "primary") : ""}
+      </div>
+      <div class="command-window" aria-label="${label}${inLibrary ? "一覧" : "の装備"}">
+        ${Array.from({ length: equipmentPageSize }, (_, index) => {
+          const item = visible[index];
+          if (!item) return '<div class="equipment-placeholder" aria-hidden="true"></div>';
+          return `<div class="equipment-row">
+            ${action("equipment-detail", escape(item.name), `class="equipment-name" title="${escape(item.name)}" aria-haspopup="dialog" ${libraryTarget(kind, item)}`)}
+            ${kind === "machines" ? "" : equipmentToggle(agent, kind, item)}
+          </div>`;
+        }).join("")}
+      </div>
+      ${pager("equipment-page", page, count, label, `data-kind="${kind}"`)}
+    </section>`;
+  }).join("")}</div>`;
+}
+
+function libraryScreen() {
+  return `<div class="page-title"><h1>ライブラリ</h1></div>${commandWindows(activeAgent(), true)}`;
+}
+
+function executionPolicy(agent) {
+  const policy = policyDrafts.get(agent.id) ?? agent.policy;
+  return `<form id="execution-policy" class="stack">
+    <fieldset class="policy-fields">
+      <legend>実行権限（原則禁止ポリシー）</legend>
+      ${Object.entries(executionPermissions).map(([name, label]) =>
+        `<label><input type="checkbox" role="switch" name="${name}" ${policy?.[name] ? "checked" : ""}> ${label}</label>`).join("")}
+    </fieldset>
+    <div class="actions"><button type="submit" class="primary">権限を保存</button></div>
+  </form>`;
+}
+
+function agentsScreen() {
+  const agent = activeAgent();
+  return `<div class="page-title"><h1>エージェント格</h1></div>
+  <div class="layout">
+    <section class="panel frame">
+      <div class="panel-title"><h2 class="section-label">ボックス</h2><span class="small muted">${state.agents.length} 格</span></div>
+      <ul class="menu-list agent-list">
+        ${state.agents.map(item => `<li>${action("select-agent", sprite(profileIcon(item), undefined, profileIconState(item)) + `<span class="entry-name" title="${escape(item.name)}">${escape(item.name)}</span>` + generation(item),
+          `class="agent-row" data-id="${escape(item.id)}" aria-pressed="${item.id === agent?.id}"`)}</li>`).join("")}
+      </ul>
+      <div class="actions box-footer">
+        ${iconAction("new-agent", "add", "エージェント格を新規作成", "", "primary")}
+        ${iconAction("copy-agent", "copy", "エージェント格を複製", `aria-disabled="${!agent}"`)}
+        ${deleteButton("agent", "エージェント格", !canDeleteAgent(agent))}
+      </div>
+    </section>
+    ${agent ? `<div class="stack">
+      <section class="panel frame profile-content">
+        <h2 class="section-label">ステータス画面</h2>
+        <div class="profile-top">
+          ${action("icon-picker", sprite(profileIcon(agent), undefined, profileIconState(agent)), 'class="pedestal" data-tip="アイコンを変更" aria-label="アイコンを変更"')}
+          <div class="profile-controls">
+            <div class="panel-title">
+              <h2 class="entry-name" title="${escape(agent.name)}">${escape(agent.name)}</h2>
+              <div class="heading-actions">${renameButton("agent")}${generation(agent)}</div>
+            </div>
+            <div class="actions">
+              ${iconAction("summon-agent", "summon", "チームへよびだす", "", "primary")}${iconAction("agent-generation", "generation", "エージェント格の世代交代")}
+            </div>
+          </div>
+        </div>
+        ${meters(agent)}
+        <div class="provider-grid">
+          <label class="field">プロバイダー<select id="provider">${[...new Set([...Object.keys(providers), agent.provider])].map(provider =>
+            `<option ${provider === agent.provider ? "selected" : ""}>${escape(provider)}</option>`).join("")}</select></label>
+          <div class="field"><label for="model">モデル</label><div class="model-combo">
+            <input id="model" autocomplete="off" value="${escape(modelDrafts.get(agent.id) ?? agent.model)}" maxlength="80" placeholder="既定モデル" role="combobox" aria-expanded="false" aria-controls="model-menu">
+            <button type="button" class="model-combo-toggle" data-action="toggle-model-menu" aria-label="モデル候補を表示" tabindex="-1"><svg class="icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M5 7l4 4 4-4"/></svg></button>
+            <div class="model-menu" id="model-menu" role="listbox" hidden>
+              <button type="button" data-action="pick-model" data-value="" aria-selected="${!(modelDrafts.get(agent.id) ?? agent.model)}">既定モデル</button>
+              ${(providers[agent.provider] ?? []).map(model => `<button type="button" data-action="pick-model" data-value="${escape(model)}" aria-selected="${(modelDrafts.get(agent.id) ?? agent.model) === model}">${escape(model)}</button>`).join("")}
+            </div>
+          </div></div>
+        </div>
+        <code class="command-line" id="execution-command">${escape(modelDrafts.has(agent.id) ? command({ ...agent, cli_preview: "", model: modelDrafts.get(agent.id) }) : command(agent))}</code>
+        ${executionPolicy(agent)}
+      </section>
+      <section class="panel frame">
+        <div class="panel-title"><h2 class="section-label">テキストスロット</h2></div>
+        <div class="tabs slot-tabs" aria-label="テキストスロット">${slots.map(([file, label], index) =>
+          tabButton("slot-tab", label, index === slotIndex, index, `data-tip="${label} (${file})"`)).join("")}</div>
+        <textarea class="slot-editor" id="slot-text" ${agent.notes ? "" : "disabled"} aria-label="${slots[slotIndex][1]}" spellcheck="false">${escape(drafts.get(agent.id + "-" + slotIndex) ?? agent.notes?.[slotIndex])}</textarea>
+        <div class="slot-footer">
+          <p class="small muted">装備中のスキル・ツールと「いつ使うか」は、実行時に合成 AGENTS.md へ自動で組み込まれます（保存は個別ファイルのまま）。</p>
+          <div class="actions">${iconAction("preview-slots", "preview", "合成プレビュー")}${action("save-slot", "保存", `class="primary" ${agent.notes ? "" : "disabled"}`)}</div>
+        </div>
+      </section>
+      ${commandWindows(agent)}
+    </div>` : '<section class="panel frame"><p>エージェント格はボックスの＋ボタンから作成できます。</p></section>'}
+  </div>`;
+}
+function connectionStatus(team, body, machine) {
+  return `<footer class="statusbar" aria-label="接続状態">
+    <span data-ws-status>WS: ${wsStatus}</span>
+    ${team ? `<span>${escape(team.name)}</span>` : ""}
+    ${body ? `<span>TTJ ${shortStatus(body)}</span>` : machine ? `<span>プロセス ${machineStatuses[machine.status]}</span>` : ""}
+    ${body || machine ? `<span data-pty-status>${ptyStatus(body || machine)}</span>` : ""}
+  </footer>`;
+}
+
+function partyScreen() {
+  const team = activeTeam();
+  if (!team) return connectionStatus();
+  const body = activeBody();
+  const machine = activeMachine();
+  return `<div class="page-title"><h1 title="${escape(team.name)}">${escape(team.name)}</h1>
+    <div class="heading-actions">${renameButton("team")}
+      ${deleteButton("team", "チーム", state.teams.length <= 1)}
+      <select id="team-switch" aria-label="チーム切替">${state.teams.map(item =>
+        `<option value="${escape(item.id)}" ${item.id === team.id ? "selected" : ""}>${escape(item.name)}</option>`).join("")}</select>
+    </div>
+  </div>
+  <div class="layout party-layout">
+    <div class="stack party-roster">
+      <section class="panel frame stack">${roster(team, "body")}${roster(team, "machine")}</section>
+      <section class="panel frame stack" aria-labelledby="team-artifacts">
+        <div class="panel-title"><h2 class="section-label" id="team-artifacts">成果物</h2>${iconAction("add-artifact", "add", "成果物を登録")}</div>${artifactPanel(team)}
+      </section>
+    </div>
+    <section class="panel frame stack party-detail${body && bodyView === "chat" ? " body-chat-detail" : ""}">
+      ${machine ? machinePanel(machine) : body ? `${sessionHeading(body, false)}
+      <div class="actions machine-actions">
+        ${renameButton("body")}
+        ${sessionSlots(body, false)}
+        ${iconAction("search-agent", "user", "エージェント格を開く",
+          state.agents.find(entry => entry.id === body.agentId) ? `data-id="${escape(body.agentId)}"` : 'aria-disabled="true"')}
+        ${iconAction("body-status", "status", "保留・再開・中止（手動介入）", `data-id="${escape(body.id)}"`)}
+        ${iconAction("body-generation", "generation", "ボディの世代交代", `data-id="${escape(body.id)}"`)}
+        ${deleteButton("body", "ボディ")}
+      </div>
+      ${meters(body)}
+      <code class="command-line">${escape(command(state.agents.find(agent => agent.id === body.agentId) ?? {}))}</code>
+      <div class="tabs body-tabs" role="group" aria-label="ボディ詳細">
+        ${tabButton("body-view", "チャット", bodyView === "chat", "chat")}
+        ${tabButton("body-view", "CLI", bodyView === "pty", "pty")}
+        ${tabButton("body-view", "提案・図解", bodyView === "briefing", "briefing")}
+      </div>
+      ${{ pty: terminalPanel, chat: chatPanel, briefing: briefingPanel }[bodyView](body)}`
+        : '<p class="empty">ボディか機械を選ぶと操作画面を開けます。</p>'}
+      ${connectionStatus(team, body, machine)}
+    </section>
+  </div>`;
+}
+
+const artifactKinds = { file: "ファイル", diff: "差分", url: "外部URL" };
+const artifactTarget = (teamId, artifact) => `data-team="${escape(teamId)}" data-artifact="${escape(artifact.id)}"`;
+const findArtifact = ({ team, artifact }) => state.teams.find(item => item.id === team)?.artifacts.find(item => item.id === artifact);
+
+function artifactLink(team, artifact, title) {
+  if (artifact.kind === "url" && /^https?:\/\/[^\s]+$/i.test(artifact.path)) {
+    return `<a class="artifact-link" href="${escape(artifact.path)}" target="_blank" rel="noopener noreferrer">${escape(title)}</a>`;
+  }
+  return action("preview-artifact", escape(title), `class="artifact-link" ${artifactTarget(team.id, artifact)}`);
+}
+
+function copyArtifactButton(team, artifact) {
+  return iconAction("copy-artifact", "copy", artifact.kind === "url" ? "URLをコピー" : "パスをコピー", artifactTarget(team.id, artifact));
+}
+
+function diffLines(content) {
+  if (!content) return [];
+  let oldLine, newLine;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+  return content.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").map((code, index) => {
+    const row = { line: index + 1, code, kind: "meta", old: "", new: "" };
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(code);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[3]);
+      oldRemaining = Number(hunk[2] ?? 1);
+      newRemaining = Number(hunk[4] ?? 1);
+      row.kind = "hunk";
+    } else {
+      const marker = code[0];
+      if (marker === " " && oldRemaining && newRemaining) row.kind = "context";
+      if (marker === "-" && oldRemaining) row.kind = "remove";
+      if (marker === "+" && newRemaining) row.kind = "add";
+      if (row.kind === "context" || row.kind === "remove") {
+        row.old = oldLine++;
+        oldRemaining--;
+      }
+      if (row.kind === "context" || row.kind === "add") {
+        row.new = newLine++;
+        newRemaining--;
+      }
+      if (row.kind !== "meta") {
+        row.marker = marker;
+        row.code = code.slice(1);
+      }
+    }
+    return row;
+  });
+}
+
+const diffRangeLabel = (line, endLine) => line === endLine ? `L${line}` : `L${line}–L${endLine}`;
+
+function diffRows(teamId, artifact) {
+  const target = artifactTarget(teamId, artifact);
+  const rows = diffLines(artifact.content).map(row => `<div class="diff-row diff-${row.kind}" data-line="${row.line}" title="L${row.line}">
+    <span class="diff-number">${row.old}</span><span class="diff-number">${row.new}</span><span class="diff-marker">${row.marker ?? " "}</span><code>${escape(row.code)}</code>
+  </div>`);
+  const comments = (artifact.comments ?? []).slice().sort((a, b) => a.line - b.line);
+  let markup = "";
+  let next = 0;
+  let index = 0;
+  while (index < comments.length) {
+    const start = comments[index].line;
+    let end = start;
+    let notes = "";
+    // Overlapping ranges share rows so each code line is displayed once.
+    while (index < comments.length && comments[index].line <= end) {
+      const comment = comments[index++];
+      const endLine = comment.end_line ?? comment.line;
+      end = Math.max(end, endLine);
+      const label = diffRangeLabel(comment.line, endLine);
+      notes += `<div class="diff-group-note"><div class="diff-note-content">
+        <div><span class="diff-range">${label}</span><strong class="small">${escape(comment.author || "変更理由")}</strong><p class="detail-text">${escape(comment.text)}</p></div>
+        ${iconAction("diff-delete", "delete", `${label} の解説を削除`, `${target} data-id="${escape(comment.id)}"`)}
+      </div></div>`;
+    }
+    markup += rows.slice(next, start - 1).join("");
+    markup += `<div class="diff-group">${rows.slice(start - 1, end).join("")}${notes}</div>`;
+    next = end;
+  }
+  return markup + rows.slice(next).join("");
+}
+
+const renderedDiffRows = new WeakMap();
+
+function refreshDiffComments() {
+  if (!modal.open) return;
+  const preview = modalContent.querySelector(".diff-preview");
+  if (!preview) return;
+  const artifact = findArtifact(preview.dataset);
+  if (!artifact) return;
+  const lines = preview.querySelector(".diff-lines");
+  if (!lines) return;
+  const markup = diffRows(preview.dataset.team, artifact);
+  if (renderedDiffRows.get(lines) === markup) return;
+  const focused = document.activeElement;
+  const focusedNote = lines.contains(focused);
+  lines.innerHTML = markup;
+  renderedDiffRows.set(lines, markup);
+  highlightDiffRange(preview);
+  if (focusedNote) {
+    const button = Array.from(lines.querySelectorAll('[data-action="diff-delete"]')).find(item => item.dataset.id === focused.dataset.id);
+    (button ?? preview.querySelector(".diff-view")).focus({ preventScroll: true });
+  }
+}
+
+function diffView(team, artifact) {
+  const count = diffLines(artifact.content).length;
+  if (!count) return '<p class="empty">差分はありません。</p>';
+  const target = artifactTarget(team.id, artifact);
+  return `<div class="diff-preview" ${target}>
+    <div class="diff-view" tabindex="0" aria-label="差分と括りの解説">
+      <div class="diff-row diff-head"><span class="diff-number">旧</span><span class="diff-number">新</span><span></span><strong>差分</strong></div>
+      <div class="diff-lines"></div>
+    </div>
+    <fieldset class="diff-editor">
+      <legend>括りの解説を追加</legend>
+      <p class="small muted">差分の表示順で行番号を入力するか、行をクリックして開始行と終了行を選びます。</p>
+      <div class="diff-range-fields">
+        <label class="field">開始行<input name="diffStart" type="number" min="1" max="${count}" required></label>
+        <label class="field">終了行<input name="diffEnd" type="number" min="1" max="${count}" required></label>
+      </div>
+      <label class="field">説明・変更理由<textarea maxlength="2000"></textarea></label>
+      <div class="actions">${action("diff-save", "括りを追加", `class="primary" ${target}`)}${action("diff-copy-prompt", "LLMへの依頼文をコピー", target)}</div>
+    </fieldset>
+  </div>`;
+}
+
+function diffRange(preview, validate = false) {
+  const start = preview.querySelector('[name="diffStart"]');
+  const end = preview.querySelector('[name="diffEnd"]');
+  if (validate) {
+    end.setCustomValidity("");
+    if (!start.reportValidity() || !end.reportValidity()) return;
+    if (end.valueAsNumber < start.valueAsNumber) {
+      end.setCustomValidity("終了行は開始行以降を指定してください。");
+      end.reportValidity();
+      return;
+    }
+  }
+  if (start.validity.valid && end.validity.valid && start.valueAsNumber <= end.valueAsNumber) {
+    return { line: start.valueAsNumber, end_line: end.valueAsNumber };
+  }
+}
+
+function highlightDiffRange(preview) {
+  const range = diffRange(preview);
+  for (const row of preview.querySelectorAll(".diff-row[data-line]")) {
+    const line = Number(row.dataset.line);
+    row.classList.toggle("diff-selected", Boolean(range && line >= range.line && line <= range.end_line));
+  }
+}
+
+function selectDiffLine(row, extend) {
+  const preview = row.closest(".diff-preview");
+  const start = preview.querySelector('[name="diffStart"]');
+  const end = preview.querySelector('[name="diffEnd"]');
+  const line = Number(row.dataset.line);
+  const extending = extend || preview.hasAttribute("data-awaiting-end");
+  const anchor = extending ? Number(preview.dataset.anchor) || start.valueAsNumber || line : line;
+  preview.dataset.anchor = anchor;
+  preview.toggleAttribute("data-awaiting-end", !extending);
+  start.value = Math.min(line, anchor);
+  end.value = Math.max(line, anchor);
+  end.setCustomValidity("");
+  highlightDiffRange(preview);
+}
+
+function artifactPanel(team) {
+  if (!team.artifacts.length) return '<p class="empty">成果物はありません。</p>';
+  return `<ul class="artifact-list" aria-label="成果物一覧">${team.artifacts.map(artifact => {
+    const source = team.bodies.find(item => item.id === artifact.sourceId) || team.machines.find(item => item.id === artifact.sourceId);
+    return `<li class="artifact-row">
+      <div class="artifact-meta">
+        <span class="artifact-kind small">${artifactKinds[artifact.kind]} · ${escape(source?.name || "チーム")}</span>
+        <strong>${escape(artifact.title)}</strong><code>${escape(artifact.path)}</code>
+      </div>
+      <div class="heading-actions">
+        ${artifactLink(team, artifact, artifact.kind === "url" ? "開く" : "プレビュー")}
+        ${copyArtifactButton(team, artifact)}
+      </div>
+    </li>`;
+  }).join("")}</ul>`;
+}
+
+function chatArtifacts(entry, team) {
+  if (!entry.artifactIds?.length || !team) return "";
+  const links = team.artifacts.filter(artifact => entry.artifactIds.includes(artifact.id));
+  return links.length ? `<ul class="message-artifacts" aria-label="発言の成果物">${links.map(artifact =>
+    `<li>${artifactLink(team, artifact, artifact.title)}${copyArtifactButton(team, artifact)}</li>`).join("")}</ul>` : "";
+}
+
+const chatClock = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit" });
+
+function chatMessage(entry, body, team) {
+  const recipient = findBody(entry.recipientBodyId)?.name || entry.recipient;
+  const source = findBody(entry.senderBodyId);
+  const human = entry.human && !recipient;
+  const sender = source?.name || entry.sender || (human ? "あなた" : body?.name || "秘書LLM");
+  const label = recipient ? sender + " → " + recipient : sender;
+  const avatar = entry.human && !source
+    ? `<span class="message-avatar">${utilityIcon("user")}</span>`
+    : sprite(source ? bodyIcon(source) : !body || entry.sender === "秘書LLM" ? "base" : bodyIcon(body), undefined, source ? bodyIconState(source) : !body || entry.sender === "秘書LLM" ? "IDLE" : bodyIconState(body));
+  const date = new Date(typeof entry.time === "string" ? entry.time : NaN);
+  const time = Number.isNaN(date.getTime())
+    ? '<span title="送信時刻の記録なし">--:--</span>'
+    : `<time datetime="${escape(date.toISOString())}">${chatClock.format(date)}</time>`;
+  return `<div class="message${human ? " human" : recipient ? " intervention" : ""}">${avatar}
+    <div class="message-bubble"><div class="message-head small">
+      <strong${recipient ? ' class="intervention-route"' : ""}>${escape(label)}</strong>${time}
+    </div><p class="message-text">${escape(entry.message)}</p>${chatArtifacts(entry, team)}</div>
+  </div>`;
+}
+
+function chatPanel(body) {
+  const queued = drafts.get(body.id + "-chat") || "";
+  return `<section class="chat-panel" aria-label="チャット">
+    <h3>会話履歴</h3>
+    <p class="small">送信したメッセージ、提案への選択回答、LLM が OSC 7577 で明示的に送った返信を表示します。通常の端末出力は CLI タブで確認できます。</p>
+    <div class="chat-log" id="body-chat-log" role="log" aria-label="指示と最終応答" tabindex="0" data-scroll-end>
+      ${body.chat.map(entry => chatMessage(entry, body, activeTeam())).join("")}
+    </div>
+    <form id="chat-form" class="input-line">
+      <input id="chat-input" aria-label="割り込み指示" value="${escape(queued)}" maxlength="500" placeholder="例：先に確認手順をまとめて" required>
+      <button type="submit" class="primary">送信</button>
+    </form>
+  </section>`;
+}
+function activeBriefing(body) {
+  const page = Math.max(0, Math.min(briefingPages.get(body.id) ?? 0, body.briefings.length - 1));
+  briefingPages.set(body.id, page);
+  return body.briefings[page];
+}
+function briefingVisual(visual) {
+  return `<div class="briefing-visual">${diagram(visual.nodes, visual.title)}</div>`;
+}
+function briefingPanel(body) {
+  const briefing = activeBriefing(body);
+  const add = iconAction("add-briefing", "add", "提案・図解を登録");
+  if (!briefing) return `<div class="panel-title"><p class="empty">このボディからの提案はまだありません。</p>${add}</div>`;
+  const page = briefingPages.get(body.id) ?? 0;
+  return `<section class="stack" aria-label="提案・図解">
+    <div class="panel-title"><h3>${escape(briefing.title)}</h3>
+      <div class="heading-actions">${body.briefings.length > 1 ? pager("briefing-page", page, body.briefings.length, "提案") : ""}${add}</div>
+    </div>
+    <div class="briefing-gallery" aria-label="ビジュアル比較">${briefing.visuals.map((visual, index) =>
+      `<figure>${briefingVisual(visual)}
+        ${action("briefing-zoom", escape(visual.title), `data-value="${index}" aria-haspopup="dialog" title="${escape(visual.title)}を拡大"`)}
+      </figure>`).join("")}</div>
+    <div><h3>補足メモ</h3><ul>${briefing.notes.map(note => `<li>${escape(note)}</li>`).join("")}</ul></div>
+    <form id="briefing-form" class="stack">
+      <fieldset class="briefing-options" data-briefing="${escape(briefing.id)}"><legend>選択肢</legend>
+        ${briefing.options.map(([label, impact], index) => `<label class="briefing-option">
+          <input type="radio" name="briefingOption" value="${index}" required ${(drafts.get(briefing.id + "-option") ?? briefing.answer) === index ? "checked" : ""}>
+          <span><strong>${escape(label)}</strong><span>${escape(impact)}</span></span>
+        </label>`).join("")}
+      </fieldset>
+      <button type="submit" class="primary briefing-submit">この選択で回答</button>
+      ${briefing.answer === undefined ? "" : `<p class="small muted" role="status">チャットに送信済み　${escape(briefing.options[briefing.answer][0])}</p>`}
+    </form>
+  </section>`;
+}
+
+function terminalPanel(session, machine = false, writable = true) {
+  const detached = isAttached(session) && writable ? "" : "disabled";
+  const stopped = machine ? session.status === "stopped" : !bodySessionRunning(session);
+  return `${stopped ? '<p class="connection-bar disconnected">セッション停止中</p>' : ""}
+    <pre class="terminal" role="log" aria-label="通常の端末出力" tabindex="0" data-scroll-end>${escape(terminalBuffer(session.id).output || "端末出力はまだありません。")}</pre>
+    <div class="osc-strip"><strong class="small">OSC 7501 / 7577 バイパス受信ログ</strong><pre role="log">${escape(terminalBuffer(session.id).osc.join("\n") || "制御イベントはまだありません。")}</pre></div>
+    <form id="${machine ? "machine-form" : "terminal-form"}" class="input-line">
+      <input id="terminal-input" aria-label="${machine ? "シェル直接入力" : "生入力"}" value="${escape(drafts.get(session.id + "-pty") || "")}" maxlength="500" required ${detached}>
+      <button type="submit" class="primary" ${detached}>送信</button>
+    </form>`;
+}
+
+function machinePanel(machine) {
+  const bodies = activeTeam().bodies;
+  const agents = state.agents;
+  const pageCount = Math.max(1, Math.ceil(agents.length / 4));
+  permissionPage = Math.min(permissionPage, pageCount - 1);
+  const role = machineAccess(machine);
+  return `${sessionHeading(machine, true)}
+    <div class="actions machine-actions">
+      ${renameButton("machine")}
+      ${sessionSlots(machine, false)}
+      ${machineActor === "operator" ? `${iconAction("machine-osc", "osc", "OSCテスト受信")}
+      ${iconAction("machine-status", "status", "機械の稼働状態を切替")}
+      ${deleteButton("machine", "機械")}
+      ${machine.unread ? iconAction("machine-read", "check", "OSC 7501 新着を確認") : ""}` : ""}
+    </div>
+    <label class="field">操作主体<select id="machine-actor"><option value="operator">あなた（操作可・全権限）</option>${bodies.map(body => {
+      const persona = agents.find(agent => agent.id === body.agentId)?.name ?? body.agentId;
+      return `<option value="${escape(body.id)}" ${machineActor === body.id ? "selected" : ""}>${escape(body.name)}（格: ${escape(persona)} / ${permissions[machinePermission(machine, body.agentId)]}）</option>`;
+    }).join("")}</select></label>
+    ${oscSettingsDetail(machine.oscRule, machineActor === "operator")}
+    ${role === "none" ? '<p class="connection-bar disconnected">このボディにはシェルのアクセス権限がありません。</p>' : `
+    <div class="command-line">実行中コマンド <code>${escape(machine.runningCommand || "—")}</code></div>
+    ${terminalPanel(machine, true, role === "operate")}`}
+    ${machineActor === "operator" ? `<section class="permissions"><h3>エージェント権限マトリクス</h3>
+      ${agents.slice(permissionPage * 4, permissionPage * 4 + 4).map(agent => {
+        const names = bodies.filter(body => body.agentId === agent.id).map(body => body.name);
+        const subject = agent.name + (names.length ? "（" + names.join("、") + "）" : "");
+        return `<div class="permission-row"><span>${escape(subject)}</span>
+        <div class="actions" role="group" aria-label="${escape(subject)}の権限">${Object.entries(permissions).map(([key, label]) =>
+          action("machine-permission", label, `data-id="${escape(agent.id)}" data-value="${escape(key)}" aria-pressed="${(machinePermission(machine, agent.id)) === key}"`)).join("")}</div>
+      </div>`;
+      }).join("") || '<p class="empty">エージェント格が登録されていません。</p>'}
+      ${pageCount > 1 ? pager("permission-page", permissionPage, pageCount, "エージェント権限") : ""}
+    </section>` : ""}`;
+}
+
+function machinePermission(machine, id) {
+  return Object.hasOwn(machine.grants, id) ? machine.grants[id] : "none";
+}
+
+function machineAccess(machine) {
+  if (machineActor === "operator") return "operate";
+  const body = activeTeam()?.bodies.find(item => item.id === machineActor);
+  return body ? machinePermission(machine, body.agentId) : "none";
+}
+
+function renderSecretary() {
+  secretaryPanel.innerHTML = `<div class="window-content secretary-content">
+    <div class="panel-title"><h2 id="secretary-title">秘書LLM</h2>${iconAction("secretary-close", "close", "閉じる")}</div>
+    ${state.secretary.notes.map(note => `<p class="small muted">${escape(note)}</p>`).join("")}
+    <div class="secretary-queries">
+      ${action("secretary-query", "今止まっているチームは？", 'data-value="stalled"')}
+      ${action("secretary-query", "保留中のボディを教えて", 'data-value="blocked"')}
+    </div>
+    <div class="chat-log" role="log" aria-label="秘書との会話" tabindex="0">${state.secretary.chat.map(entry =>
+      chatMessage(entry)).join("")}</div>
+    <form class="input-line" id="secretary-form">
+      <input id="secretary-input" aria-label="質問・介入依頼" value="${escape(secretaryDraft)}" placeholder="例：コード探偵-Aに確認を依頼" maxlength="500" required>
+      <button type="submit" class="primary">送信</button>
+    </form>
+  </div>`;
+}
+
+function focusSecretary() {
+  const log = secretaryPanel.querySelector(".chat-log");
+  log.scrollTop = log.scrollHeight;
+  secretaryPanel.querySelector("#secretary-input").focus();
+}
+
+function diagram(nodes, description, links = ["", ""]) {
+  return `<svg viewBox="0 0 480 100" role="img" aria-label="${escape(description)}">
+    ${nodes.map((lines, index) => {
+      const x = 4 + index * 164;
+      return `<g>
+        <rect x="${x}" y="28" width="144" height="60"/>
+        <text x="${x + 72}" y="53" text-anchor="middle" font-size="15" font-weight="500">${escape(lines[0])}</text>
+        <text x="${x + 72}" y="72" text-anchor="middle" font-size="12" class="small">${escape(lines[1])}</text>
+      </g>`;
+    }).join("")}
+    <path fill="none" d="M148 58h20m-5-4 5 4-5 4m149-4h20m-5-4 5 4-5 4"/>
+    <text x="158" y="20" text-anchor="middle" font-size="12" class="small">${escape(links[0])}</text>
+    <text x="322" y="20" text-anchor="middle" font-size="12" class="small">${escape(links[1])}</text>
+  </svg>`;
+}
+
+function guideScreen() {
+  return `<div class="page-title"><h1>GYUMUとは</h1></div>
+    <div class="guide-grid">
+      <section class="panel frame">
+        <h2 class="section-label">世代と世代継承</h2>
+        <figure>${diagram([["第1世代", "調べる"], ["第2世代", "確かめる"], ["第3世代", "作業を続ける"]],
+          "同じ格の第1世代から第3世代まで記憶を継承", ["記憶を継承", "記憶を継承"])}</figure>
+        <p>同じ格が記憶を受け継いで働き続けます。世代交代では作業中のコンテキストを切り替え、申し送りを次の世代へ渡します。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">エージェント格とボディ</h2>
+        <figure>${diagram([["エージェント格", "コード探偵"], ["よびだす", "同じ格で編成"], ["稼働ボディ", "コード探偵-A / -B"]],
+          "エージェント格から識別子の異なる複数のボディを呼び出す")}</figure>
+        <p>格は基本・ふるまい・記憶・スキル・ツールを持ちます。ボディは呼び出されて実際に働く個体で、それぞれに世代と作業の会話があります。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">チームとTTJの役割</h2>
+        <figure>${diagram([["GYUMU", "格の育成と世代稼働"], ["チーム", "ボディを作業単位で編成"], ["TTJ", "プロジェクトのタスク管理"]],
+          "GYUMUで格を育て、チームでボディを編成し、タスクはTTJで管理")}</figure>
+        <p>チームを切り替えると編成・会話・端末接続が切り替わります。GYUMUは格の育成と世代稼働を担い、TTJはプロジェクトのタスクと進捗を管理します。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">GYUMU CLIとGYUMU-UI</h2>
+        <figure>${diagram([["GYUMU-UI", "WS: CONNECTED"], ["WebSocket 1本", "データを多重化"], ["GYUMU CLI", "ConPTYで直接操作"]],
+          "GYUMU-UIとCLIの通信を単一のWebSocketで多重化する", ["送受信", "制御"])}</figure>
+        <p>REST API で設定と会話を保存します。状態変更・OSC 7501 / 7577 のバイパス通知・現在表示している1件のPTYストリームは、WebSocket 1本で受信します。OSC受信ログは端末の下に表示します。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">チャットとCLI</h2>
+        <figure>${diagram([["チャット", "指示・最終応答"], ["ボディ", "LLMが作業"], ["CLI", "生入力・作業ログ"]],
+          "同じボディのチャットとCLIには役割別の出力が届く", ["指示", "PTY"])}</figure>
+        <p>チャットには利用者や他エージェント格からの指示と報告、LLMの最終応答が並びます。ボディのCLIまたは機械シェルを表示すると、そのPTYだけを自動で attach します。表示を離れると自動で detach し、セッションはバックグラウンドで稼働します。ボディのセッションはTTJが保留・完了・中止になったときに停止し、記憶と世代は保持されます。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">機械（シェル）と権限</h2>
+        <figure>${diagram([["エージェント格", "格ごとに権限付与"], ["機械", "シェルの常時稼働"], ["操作画面", "端末・OSC受信"]],
+          "エージェント格の権限で機械を参照または操作し、UIで端末やOSCを確認", ["権限", "接続"])}</figure>
+        <p>機械は開発サーバーや監視コマンドを動かすシェルです。権限を「参照のみ」「操作可」「なし」から選び、操作主体を切り替えて確認できます。</p>
+      </section>
+      <section class="panel frame">
+        <h2 class="section-label">秘書LLM</h2>
+        <figure>${diagram([["秘書LLM", "どの画面にも常駐"], ["状況確認", "チーム横断で集計"], ["介入依頼", "ボディへ送信"]],
+          "常駐する秘書からチーム全体を確認し、ボディへ介入依頼を届ける", ["質問", "依頼"])}</figure>
+        <p>右下から開き、保留中のボディや止まっているチームを確認できます。依頼先のボディ名を添えると、そのボディのチャットに依頼が届きます。</p>
+      </section>
+      <footer class="guide-versions" data-versions>CLI 本体 GYUMU ${escape(versions.gyumu ?? "—")} / GUI ラッパー GYUMU-UI ${escape(versions.ui ?? "—")}</footer>
+    </div>`;
+}
+
+function resetAgentView() {
+  slotIndex = 0;
+  for (const kind of equipmentKinds) equipmentPage[kind] = 0;
+}
+
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+const motionReduced = () => state.reducedMotion || motionPreference.matches;
+const tooltip = document.createElement("div");
+tooltip.className = "lumen-tooltip";
+tooltip.setAttribute("role", "tooltip");
+tooltip.hidden = true;
+if (tooltip.showPopover) tooltip.setAttribute("popover", "manual");
+document.body.append(tooltip);
+let hoveredTip;
+let focusedTip;
+let tooltipTarget;
+let tooltipTimer;
+
+function positionTooltip() {
+  if (!tooltipTarget) return;
+  const { clientWidth: width, clientHeight: height } = document.documentElement;
+  const bounds = tooltipTarget.getBoundingClientRect();
+  if (!bounds.width || !bounds.height || bounds.bottom <= 0 || bounds.top >= height ||
+      bounds.right <= 0 || bounds.left >= width) {
+    dismissTooltip(true);
+    return;
+  }
+  const edge = 8;
+  const gap = 6;
+  const tip = tooltip.getBoundingClientRect();
+  const left = bounds.left + (bounds.width - tip.width) / 2;
+  const below = bounds.bottom + gap;
+  const top = below + tip.height > height - edge ? bounds.top - gap - tip.height : below;
+  tooltip.style.left = Math.max(edge, Math.min(left, width - tip.width - edge)) + "px";
+  tooltip.style.top = Math.max(edge, Math.min(top, height - tip.height - edge)) + "px";
+}
+
+function dismissTooltip(immediately = false) {
+  tooltipTarget = null;
+  clearTimeout(tooltipTimer);
+  if (tooltip.hidden) return;
+  const hide = () => {
+    tooltip.hidePopover?.();
+    tooltip.hidden = true;
+    tooltip.classList.remove("leaving");
+  };
+  if (immediately || motionReduced()) hide();
+  else {
+    tooltip.classList.add("leaving");
+    tooltipTimer = setTimeout(hide, 110);
+  }
+}
+
+function refreshTooltip() {
+  const target = [hoveredTip, focusedTip].find(button =>
+    button?.isConnected && button.getClientRects().length && !button.closest("[inert]") &&
+    (!modal.open || modal.contains(button)));
+  if (!target) {
+    if (tooltipTarget) dismissTooltip(!tooltipTarget.isConnected);
+    return;
+  }
+  clearTimeout(tooltipTimer);
+  tooltipTarget = target;
+  tooltip.classList.remove("leaving");
+  const host = target.closest("dialog[open]") || document.fullscreenElement || document.body;
+  if (tooltip.parentElement !== host) host.append(tooltip);
+  tooltip.textContent = target.dataset.tip;
+  tooltip.hidden = false;
+  if (tooltip.showPopover && !tooltip.matches(":popover-open")) tooltip.showPopover();
+  positionTooltip();
+}
+
+const tipAnchor = node => node?.closest?.("[data-tip]");
+document.addEventListener("pointerover", event => {
+  if (event.pointerType === "touch") return;
+  hoveredTip = tipAnchor(event.target);
+  refreshTooltip();
+});
+document.addEventListener("pointerout", event => {
+  if (event.pointerType === "touch" || !hoveredTip) return;
+  hoveredTip = tipAnchor(event.relatedTarget);
+  refreshTooltip();
+});
+document.addEventListener("pointerdown", event => {
+  const menu = document.querySelector("#model-menu");
+  if (menu && !menu.hidden && !event.target.closest(".model-combo")) {
+    menu.hidden = true;
+    document.querySelector("#model")?.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    const menu = document.querySelector("#model-menu");
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      document.querySelector("#model")?.setAttribute("aria-expanded", "false");
+    }
+  }
+});
+document.addEventListener("focusin", event => {
+  if (event.target?.id === "model") {
+    const menu = document.querySelector("#model-menu");
+    if (menu) { menu.hidden = false; event.target.setAttribute("aria-expanded", "true"); }
+  }
+  focusedTip = event.target.matches(":focus-visible") ? tipAnchor(event.target) : null;
+  refreshTooltip();
+});
+document.addEventListener("focusout", event => {
+  if (event.target !== focusedTip) return;
+  focusedTip = null;
+  refreshTooltip();
+});
+window.addEventListener("resize", positionTooltip);
+document.addEventListener("scroll", positionTooltip, { capture: true, passive: true });
+document.addEventListener("fullscreenchange", refreshTooltip);
+const activePulses = new WeakMap();
+const windowAnimations = new WeakMap();
+const svgNamespace = "http://www.w3.org/2000/svg";
+
+function lightLayer(target, className) {
+  const bounds = target.getBoundingClientRect();
+  const width = Math.max(1, bounds.width - 2);
+  const height = Math.max(1, bounds.height - 2);
+  const svg = document.createElementNS(svgNamespace, "svg");
+  svg.setAttribute("class", "light-layer " + className);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  Object.assign(svg.style, {
+    left: bounds.left + 1 + "px", top: bounds.top + 1 + "px", width: width + "px", height: height + "px"
+  });
+  (target.closest("dialog[open]") || document.body).append(svg);
+  return { svg, bounds, width, height };
+}
+
+function lightStroke(svg, tag, style, attributes) {
+  const line = document.createElementNS(svgNamespace, tag);
+  line.setAttribute("class", style);
+  line.setAttribute("pathLength", "100");
+  Object.entries(attributes).forEach(([key, value]) => line.setAttribute(key, value));
+  svg.append(line);
+}
+
+function travelLight(target, event, duration = 200) {
+  if (!target?.isConnected || motionReduced()) return;
+  activePulses.get(target)?.remove();
+  const { svg, bounds, width, height } = lightLayer(target, "travel-light");
+  let start = 0;
+  if (event?.detail && bounds.width && bounds.height) {
+    const x = Math.min(width, Math.max(0, event.clientX - bounds.left));
+    const y = Math.min(height, Math.max(0, event.clientY - bounds.top));
+    const distances = [y, width - x, height - y, x];
+    const sides = [x, width + y, 2 * width + height - x, 2 * width + 2 * height - y];
+    start = 100 * sides[distances.indexOf(Math.min(...distances))] / (2 * (width + height));
+  }
+  svg.style.setProperty("--start", -start);
+  svg.style.setProperty("--end", -start - 64);
+  svg.style.setProperty("--pulse-duration", duration + "ms");
+  for (const [style, dash] of [["tail", "14 100"], ["halo", "8 100"], ["core", "5 100"]]) {
+    lightStroke(svg, "rect", style, { width, height, "stroke-dasharray": dash });
+  }
+  activePulses.set(target, svg);
+  setTimeout(() => svg.remove(), duration + 24);
+}
+
+function animateWindow(target, phase, complete = () => {}) {
+  windowAnimations.get(target)?.();
+  if (motionReduced()) {
+    complete();
+    return;
+  }
+  const opening = phase === "opening";
+  const className = "window-" + phase;
+  target.classList.add(className);
+  const { svg, width, height } = lightLayer(target, className + "-light");
+  const y = height / 2;
+  const rise = Math.min(12, height / 4);
+  const x = width / 2;
+  for (const style of ["halo", "core"]) {
+    lightStroke(svg, "rect", style, { width, height });
+    if (!opening) lightStroke(svg, "path", style, {
+      d: `M0 ${y}H${x - 24}l6 ${-rise} 6 ${rise}h8l4 ${-rise / 2} 4 ${rise / 2}H${width}`
+    });
+  }
+  const finish = () => {
+    svg.remove();
+    target.classList.remove(className);
+    windowAnimations.delete(target);
+  };
+  const timer = setTimeout(() => {
+    finish();
+    complete();
+  }, opening ? 280 : 300);
+  windowAnimations.set(target, () => {
+    clearTimeout(timer);
+    finish();
+  });
+}
+
+function closeModal(after) {
+  if (!modal.open || modalSubmit.disabled || modal.classList.contains("window-closing")) return;
+  modalForm.inert = true;
+  dismissTooltip(true);
+  animateWindow(modal, "closing", () => {
+    modal.close();
+    if (iconEditor) {
+      iconEditor = undefined;
+      modalContent.replaceChildren();
+    }
+    modalForm.inert = false;
+    if (after) after();
+    else if (syncPTY()) render();
+  });
+}
+
+function openModal(title, content, submitLabel, onSubmit, danger = false) {
+  dismissTooltip(true);
+  modal.classList.toggle("danger", danger);
+  modal.querySelector(".notice")?.remove();
+  modalTitle.textContent = title;
+  modalContent.innerHTML = content;
+  modalFooter.hidden = !submitLabel;
+  modalSubmit.textContent = submitLabel || "";
+  modalHandler = onSubmit;
+  const initial = danger ? modalForm.querySelector('[data-action="close-modal"]')
+    : modalContent.querySelector('input:not([hidden]), select, button, [tabindex="0"]') || (submitLabel ? modalSubmit : null);
+  if (initial) initial.autofocus = true;
+  if (!modal.open) modal.showModal();
+  else (initial || modalForm.querySelector(".icon-button")).focus();
+  if (initial) initial.autofocus = false;
+  if (syncPTY()) render();
+  animateWindow(modal, "opening");
+}
+
+function confirmDelete(kind, name, impact, remove) {
+  openModal(kind + "を削除", `<p>「${escape(name)}」を削除しますか？</p><p>${escape(impact)}</p>`, "削除", remove, true);
+}
+
+function canDeleteAgent(agent) {
+  return agent && agent.id !== defaultAgentId && state.agents.length > 1;
+}
+
+function discardSessionDrafts(item) {
+  drafts.delete(item.id + "-pty");
+  drafts.delete(item.id + "-chat");
+  briefingPages.delete(item.id);
+  terminals.delete(item.id);
+  oscUnread.delete(item.id);
+  if (machineOscRules.has(item.id)) {
+    try { saveMachineOscRule(item.id, undefined); } catch {}
+    machineOscRules.delete(item.id);
+  }
+}
+
+function textField(label, name, value = "", max = 32, required = true) {
+  return `<label class="field">${label}<input name="${name}" value="${escape(value)}" maxlength="${max}" ${required ? "required" : ""}></label>`;
+}
+
+function formText(form, name) {
+  const input = form.elements.namedItem(name);
+  const value = input.value.trim();
+  if (!value) {
+    input.setCustomValidity("空白以外の文字を入力してください。");
+    input.reportValidity();
+  }
+  return value;
+}
+
+const oscSettingsTitle = "通知設定 (OSC 7501)";
+const oscModes = {
+  all: "全件通知（すべての OSC 7501 を通知）",
+  prefix: "プレフィックス一致（例: ci:, alert:）",
+  contains: "キーワード一致（ペイロード内に含む）",
+  off: "通知しない"
+};
+const oscUsesPattern = mode => mode === "prefix" || mode === "contains";
+
+function parseOscRule(rule) {
+  const [mode] = (rule ?? "").split(":", 1);
+  if (oscUsesPattern(mode)) return { mode, pattern: rule.slice(mode.length + 1) };
+  return { mode: rule === "off" ? "off" : "all", pattern: "" };
+}
+
+function matchesOscRule(rule, payload) {
+  const { mode, pattern } = parseOscRule(rule);
+  if (mode === "all") return true;
+  if (!pattern || typeof payload !== "string") return false;
+  return mode === "prefix" ? payload.startsWith(pattern) : payload.includes(pattern);
+}
+
+function oscSettingsFields(rule) {
+  const { mode, pattern } = parseOscRule(rule);
+  const usesPattern = oscUsesPattern(mode);
+  return `<section class="osc-settings" aria-label="${oscSettingsTitle}">
+    <h3>${oscSettingsTitle}</h3>
+    <label class="field">検知モード<select name="oscMode">${Object.entries(oscModes).map(([key, label]) =>
+      `<option value="${key}" ${key === mode ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="field">一致パターン<input name="oscPattern" value="${escape(pattern)}" ${usesPattern ? "required" : "disabled"} placeholder="ci:failed や alert:" aria-describedby="osc-pattern-help"></label>
+    <p id="osc-pattern-help" class="small muted">例: \\x1b]7501;ci:failed\\x07 のペイロードに一致したら通知</p>
+  </section>`;
+}
+
+function syncOscFields(form, rule) {
+  const { oscMode, oscPattern } = form.elements;
+  if (rule !== undefined) {
+    const { mode, pattern } = parseOscRule(rule);
+    oscMode.value = mode;
+    oscPattern.value = pattern;
+  }
+  oscPattern.required = oscUsesPattern(oscMode.value);
+  oscPattern.disabled = !oscPattern.required;
+}
+
+function formOscRule(form) {
+  const { oscMode, oscPattern } = form.elements;
+  return oscUsesPattern(oscMode.value) ? oscMode.value + ":" + oscPattern.value : oscMode.value;
+}
+
+function oscSettingsDetail(rule, editable = false) {
+  const { mode, pattern } = parseOscRule(rule);
+  return `<section class="osc-settings">
+    <div class="panel-title"><h3>${oscSettingsTitle}</h3>${editable ? iconAction("edit-machine-osc", "edit", oscSettingsTitle + "を編集") : ""}</div>
+    <p class="small">検知モード　${oscModes[mode]}</p>
+    ${oscUsesPattern(mode) ? `<p class="small detail-text">一致パターン　<code>${escape(pattern || "未設定")}</code></p>` : ""}
+  </section>`;
+}
+
+function saveMachineOscRule(id, rule) {
+  const entries = { ...JSON.parse(localStorage.getItem(machineOscStorageKey)), [id]: rule };
+  localStorage.setItem(machineOscStorageKey, JSON.stringify(entries));
+  if (rule === undefined) machineOscRules.delete(id);
+  else machineOscRules.set(id, rule);
+}
+
+function editLibraryItem(kind, id) {
+  const item = libraryItem(kind, id);
+  const { label } = libraryKinds[kind];
+  const skill = kind === "skills";
+  const machine = kind === "machines";
+  const fields = skill
+    ? `<label class="field">SKILL.md 本文<textarea name="skillBody" spellcheck="false" required>${escape(item?.body)}</textarea></label>`
+    : `${machine ? textField("種別", "category", item?.category, 32, false) : `<label class="field">種別<select name="toolType">${[...new Set([...toolKinds, item?.type].filter(Boolean))].map(type =>
+        `<option ${item?.type === type ? "selected" : ""}>${escape(type)}</option>`).join("")}</select></label>`}
+      ${textField(machine ? "起動コマンド" : "コマンド例", "command", item?.command, 500)}
+      ${machine ? oscSettingsFields(item?.oscRule) : ""}
+      <label class="field">説明<textarea name="description">${escape(item?.description)}</textarea></label>`;
+  openModal(label + (item ? "を編集" : "を登録"), `<div class="dialog-fields">
+    ${textField(skill ? "スキル名" : "名前", "name", item?.name)}
+    <label class="field">いつ使うか（使用条件）<textarea name="whenToUse" required>${escape(item?.whenToUse)}</textarea></label>
+    ${fields}</div>`, item ? "保存" : "登録", form => {
+    const name = formText(form, "name");
+    if (!name) return false;
+    const whenToUse = formText(form, "whenToUse");
+    if (!whenToUse) return false;
+    const requiredValue = formText(form, skill ? "skillBody" : "command");
+    if (!requiredValue) return false;
+    const values = { name, when_to_use: whenToUse };
+    if (skill) values.body = form.elements.skillBody.value;
+    else {
+      Object.assign(values, { command: requiredValue, description: form.elements.description.value.trim() });
+      if (machine) {
+        values.category = form.elements.category.value.trim();
+        values.osc_rule = formOscRule(form);
+      } else values.kind = form.elements.toolType.value;
+    }
+    return write(libraryPath(kind, id), item ? "PUT" : "POST", values, undefined,
+      name + (item ? "を保存しました。" : "を登録しました。"));
+  });
+}
+
+function rename(kind) {
+  const [label, item, peers] = {
+    team: ["チーム", activeTeam(), state.teams],
+    body: ["ボディ", activeBody(), state.teams.flatMap(team => team.bodies)],
+    machine: ["機械", activeMachine(), activeTeam().machines],
+    agent: ["エージェント格", activeAgent(), state.agents]
+  }[kind];
+  openModal(label + "の名前を変更", textField("名前", "name", item.name), "保存", form => {
+    const name = formText(form, "name");
+    if (!name) return false;
+    if (peers.some(peer => peer !== item && peer.name === name)) {
+      const input = form.elements.namedItem("name");
+      input.setCustomValidity("この名前は使われています。");
+      input.reportValidity();
+      return false;
+    }
+    const message = name + " に名前を変更しました。";
+    if (kind === "agent") return updatePersona(item, { name }, undefined, message);
+    const path = kind === "team" ? teamPath(item.id) : itemPath(state.activeTeam, kind === "body" ? "bodies" : "machines", item.id);
+    return write(path, "PUT", { name }, undefined, message);
+  });
+}
+
+function freshAgentName() {
+  let count = 1;
+  while (state.agents.some(agent => agent.name === "新しいエージェント格 " + count)) count++;
+  return "新しいエージェント格 " + count;
+}
+
+function checkAgentName(input, name) {
+  if (!name || state.agents.some(agent => agent.name === name)) {
+    input.setCustomValidity(name ? "この名前は使われています。" : "名前を入力してください。");
+    input.reportValidity();
+    return false;
+  }
+  return true;
+}
+
+function rememberSelection(team, id) {
+  selectedSessions.set(team, id);
+  state.activeTeam = team;
+  state.tab = "party";
+  bodyView = "chat";
+  machineActor = "operator";
+  permissionPage = 0;
+}
+
+function summon(agent, teamId = state.activeTeam) {
+  return write(teamPath(teamId) + "/bodies", "POST", { persona_id: agent.id, status: "running" },
+    body => rememberSelection(teamId, body.id), agent.name + "を呼び出しました。");
+}
+
+function nextGeneration(teamId, body) {
+  return write(itemPath(teamId, "bodies", body.id) + "/generation", "POST", {},
+    undefined, body.name + "の世代を更新しました。");
+}
+
+function addArtifact() {
+  const team = activeTeam();
+  const body = activeBody();
+  openModal("成果物を登録", `<div class="dialog-fields">
+    ${textField("タイトル", "title", "", 120)}
+    <label class="field">種別<select name="kind">${Object.entries(artifactKinds).map(([key, label]) =>
+      `<option value="${escape(key)}">${label}</option>`).join("")}</select></label>
+    <label class="field">パス・URL<input name="path" maxlength="500"></label>
+    <label class="field">内容<textarea name="content" spellcheck="false"></textarea></label>
+  </div>`, "登録", form => {
+    const title = formText(form, "title");
+    if (!title) return false;
+    return write(teamPath(team.id) + "/artifacts", "POST", {
+      title, kind: form.elements.kind.value, path: form.elements.path.value.trim(),
+      content: form.elements.content.value, body_id: body?.id
+    }, undefined, "成果物を登録しました。");
+  });
+}
+
+function addBriefing() {
+  const body = activeBody();
+  const team = activeTeam();
+  openModal("提案・図解を登録", `<div class="dialog-fields">
+    ${textField("タイトル", "title", "", 120)}
+    <label class="field">選択肢（1行に1件）<textarea name="options" required></textarea></label>
+    <label class="field">補足メモ（1行に1件）<textarea name="notes"></textarea></label>
+    <label class="field">図解の項目（1行に1件、最大3件）<textarea name="nodes"></textarea></label>
+  </div>`, "登録", form => {
+    const title = formText(form, "title");
+    const optionsText = formText(form, "options");
+    if (!title || !optionsText) return false;
+    const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const nodes = lines(form.elements.nodes.value);
+    if (nodes.length > 3) {
+      form.elements.nodes.setCustomValidity("図解は3項目まで入力できます。");
+      form.elements.nodes.reportValidity();
+      return false;
+    }
+    return write(teamPath(team.id) + "/briefings", "POST", {
+      body_id: body.id, title, options: lines(optionsText), notes: lines(form.elements.notes.value),
+      visuals: nodes.length ? [{ title, nodes: nodes.map(node => [node, ""]) }] : []
+    }, () => briefingPages.set(body.id, body.briefings.length), "提案を登録しました。");
+  });
+}
+
+function updateSecretaryChat() {
+  const log = secretaryPanel.querySelector(".chat-log");
+  if (!log) return;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+  const top = log.scrollTop;
+  log.innerHTML = state.secretary.chat.map(entry => chatMessage(entry)).join("");
+  log.scrollTop = atEnd ? log.scrollHeight : top;
+}
+
+async function askSecretary(message, query) {
+  if (secretaryBusy) return;
+  const draft = secretaryDraft;
+  secretaryBusy = true;
+  try {
+    state.secretary = await request("/api/secretary/chat", "POST", { message, query });
+    if (!query && secretaryDraft === draft) {
+      secretaryDraft = "";
+      const input = secretaryPanel.querySelector("#secretary-input");
+      if (input) input.value = "";
+    }
+    updateSecretaryChat();
+  } catch (error) {
+    reportError(error, "秘書への送信");
+  } finally {
+    secretaryBusy = false;
+  }
+}
+
+function markRead(teamId, id, machine) {
+  const unread = oscUnread.get(id) ?? 0;
+  const clear = () => {
+    const remaining = (oscUnread.get(id) ?? 0) - unread;
+    if (remaining > 0) oscUnread.set(id, remaining);
+    else oscUnread.delete(id);
+  };
+  if (machine) return write(itemPath(teamId, "machines", id), "PUT", { unread: 0 }, clear, "OSC 7501 の新着を確認しました。");
+  clear();
+  updateNotifications();
+  return true;
+}
+
+function showIcons(focus) {
+  const editor = iconEditor;
+  const { choices, assets, slot } = editor;
+  const customIcons = [
+    ...state.icons, ...[...media.values()].filter(value => value.src), ...assets.values()
+  ];
+  const slotState = key => key === "base" ? "IDLE" : key;
+  const preview = (key, iconState = "IDLE") => sprite(key, assets.get(key), iconState);
+  openModal("アイコン設定", `<div class="dialog-fields">
+    <div class="icon-slots" role="group" aria-label="画像スロットとプレビュー">${Object.entries(iconSlots).map(([key, [label, description]]) =>
+      action("icon-slot", preview(choices[key] ?? choices.base, slotState(key)) + `<span class="small">${label}</span>`,
+        `data-value="${key}" class="icon-choice" aria-pressed="${slot === key}" data-tip="${description}" aria-label="${label}（${description}）"`)).join("")}</div>
+    <div class="actions icon-tools">
+      ${iconAction("upload-icon", "upload", "画像を読み込む")}
+      ${iconAction("draw-icon", "edit", "8×8ドットを描く")}
+      ${slot !== "base" ? action("clear-state-icon", "基本に戻す（クリア）", `class="clear-state-icon" ${choices[slot] ? "" : "disabled"}`) : ""}
+    </div>
+    <input type="file" id="icon-file" accept="image/*" aria-label="画像ファイル（2 MB まで）" hidden>
+    <p id="icon-error" class="small" role="status" hidden></p>
+    <div class="icon-grid" role="group" aria-label="${iconSlots[slot][0]}に割り当てる画像">
+      ${[...Object.entries(sprites).map(([key, name]) => ({ id: key, name })), ...customIcons].map(({ id, name }) =>
+        action("set-icon", preview(id, slotState(slot)) + `<span class="small button-label" title="${escape(name)}">${escape(name)}</span>`,
+          `data-id="${escape(id)}" class="icon-choice" aria-pressed="${id === choices[slot]}"`)).join("")}
+    </div>
+    </div>`, "保存", async () => {
+    if (editor.loading) {
+      announce("画像を読み込み中です。プレビューが表示されてから保存してください。");
+      return false;
+    }
+    const changes = [...assets].filter(([id]) => Object.values(choices).includes(id));
+    changes.push([personaIconKey(editor.agentId), choices]);
+    try {
+      await saveMedia(changes);
+      announce("アイコン設定を保存しました。");
+    } catch {
+      announce("アイコンを保存できませんでした。ブラウザーの空き容量や保存設定をご確認ください。");
+      return false;
+    }
+  });
+  if (focus) modalContent.querySelector(focus)?.focus();
+}
+
+function registerIcon(name, src) {
+  const id = nextId("icon");
+  iconEditor.assets.set(id, { id, name, src });
+  iconEditor.choices[iconEditor.slot] = id;
+  showIcons('[data-action="set-icon"][aria-pressed="true"]');
+}
+
+function drawIcon() {
+  openModal("8×8ドットを描く", `<div class="dialog-fields">
+    ${textField("アイコン名", "iconName", "ドットアイコン", 24)}
+    <label class="field">色<select id="pixel-color">${pixelPalette.map((color, index) => `<option value="${color}">${["紺", "青", "金", "桃", "緑", "白"][index]}</option>`).join("")}<option value="">消しゴム</option></select></label>
+    <div class="pixel-grid" role="group" aria-label="8×8描画面">${Array.from({ length: 64 }, (_, index) =>
+      action("paint-pixel", "", `data-index="${index}" aria-pressed="false" aria-label="${Math.floor(index / 8) + 1}行 ${index % 8 + 1}列"`)).join("")}</div>
+    ${action("back-to-icons", "アイコン設定へ戻る", 'class="back-to-icons"')}
+    </div>`, "割り当て", form => {
+    const name = formText(form, "iconName");
+    if (!name) return false;
+    const pixels = [...form.querySelectorAll('[data-action="paint-pixel"][aria-pressed="true"]')];
+    const image = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">' + pixels.map(pixel => {
+      const index = Number(pixel.dataset.index);
+      return `<rect x="${index % 8}" y="${Math.floor(index / 8)}" width="1" height="1" fill="${pixel.dataset.color}"/>`;
+    }).join("") + '</svg>';
+    registerIcon(name, "data:image/svg+xml," + encodeURIComponent(image));
+    return false;
+  });
+}
+
+async function saveIcon(file) {
+  const error = document.querySelector("#icon-error");
+  if (!file || !error || !iconEditor) return;
+  const showError = message => {
+    error.hidden = false;
+    error.textContent = message;
+  };
+  if (file.size > 2 * 1024 * 1024) {
+    showError("画像は1枚あたり2 MBまでです。小さい画像ファイルを選んでください。");
+    return;
+  }
+  const editor = iconEditor;
+  if (editor.loading) return;
+  const slot = editor.slot;
+  editor.loading = true;
+  try {
+    const src = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    if (modal.open && error.isConnected && !modalForm.inert && !modalSubmit.disabled &&
+        iconEditor === editor && editor.slot === slot) {
+      registerIcon(file.name.replace(/\.[^.]+$/, "").slice(0, 24) || "追加アイコン", src);
+    }
+  } catch {
+    showError("画像を読み込めませんでした。ブラウザーで表示できる画像ファイルを選んでください。");
+  } finally {
+    editor.loading = false;
+  }
+}
+
+function enterTeam(teamId, id, view = "chat") {
+  if (!state.teams.some(team => team.id === teamId)) return;
+  if (id) selectedSessions.set(teamId, id);
+  state.activeTeam = teamId;
+  if (id) activeTeam().selected = id;
+  state.tab = "party";
+  bodyView = view;
+  permissionPage = 0;
+  machineActor = "operator";
+  const target = activeMachine() ? "open-machine" : "open-body";
+  render(`[data-action="${target}"][aria-pressed="true"]`);
+}
+
+const handlers = {
+  "motion": () => {
+    state.reducedMotion = !state.reducedMotion;
+    savePreferences();
+    renderChrome();
+    refreshTooltip();
+  },
+  "notifications": () => {
+    const unread = unreadItems();
+    openModal("OSC 7501 通知", `<div class="dialog-fields">${unread.map(({ team, item, machine, unread }) =>
+      action("notification-item", escape(`${team.name} / ${item.name}（未読 ${unread} 件）`),
+        `data-team="${escape(team.id)}" data-id="${escape(item.id)}" data-machine="${machine}"`)
+    ).join("") || '<p class="muted">未読の通知はありません。</p>'}</div>`);
+  },
+  "notification-item": async ({ team, id, machine }, button) => {
+    button.disabled = true;
+    const saved = await markRead(team, id, machine === "true");
+    button.disabled = false;
+    if (saved && modal.open) closeModal(() => enterTeam(team, id, machine === "true" ? "chat" : "pty"));
+  },
+  "window-minimize": () => setWorkspace(false),
+  "window-close": () => setWorkspace(false, true),
+  "window-restore": () => setWorkspace(true),
+  "window-expand": async (_, button) => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      announce("このブラウザーでは全画面表示できませんでした。");
+    }
+    button.setAttribute("aria-pressed", Boolean(document.fullscreenElement));
+  },
+  "open-team": ({ team }) => enterTeam(team),
+  "open-body": ({ team, id }) => enterTeam(team, id),
+  "open-pty": ({ team, id }) => enterTeam(team, id, "pty"),
+  "open-machine": ({ team, id }) => enterTeam(team, id),
+  "rename": ({ kind }) => rename(kind),
+  "secretary-toggle": async () => {
+    if (secretaryPanel.open) return;
+    renderSecretary();
+    secretaryPanel.showModal();
+    secretary.querySelector("button").setAttribute("aria-expanded", "true");
+    render();
+    animateWindow(secretaryPanel, "opening");
+    focusSecretary();
+    try {
+      const result = await request("/api/secretary");
+      if (secretaryPanel.open && !secretaryBusy && result.chat.length >= state.secretary.chat.length) {
+        state.secretary = result;
+        updateSecretaryChat();
+      }
+    } catch (error) {
+      if (secretaryPanel.open) reportError(error, "秘書の会話の取得");
+    }
+  },
+  "secretary-close": () => {
+    if (!secretaryPanel.open || secretaryPanel.classList.contains("window-closing")) return;
+    secretaryPanel.querySelector(".window-content").inert = true;
+    dismissTooltip(true);
+    animateWindow(secretaryPanel, "closing", () => {
+      secretaryPanel.close();
+      const trigger = secretary.querySelector("button");
+      trigger.setAttribute("aria-expanded", "false");
+      render();
+      trigger.focus();
+    });
+  },
+  "secretary-query": ({ value }, button) => askSecretary(button.textContent, value),
+  "add-machine": () => openModal("機械を追加", `<div class="dialog-fields">
+    <label class="field">機械テンプレート<select id="machine-template" name="machineTemplate">
+      <option value="">手動入力</option>${state.library.machines.map(item =>
+        `<option value="${escape(item.id)}">${escape(item.name)}</option>`).join("")}
+    </select></label>
+    ${textField("機械名", "machineName", "", 32)}
+    <label class="field">起動コマンド（任意）<input name="startCommand" maxlength="500" placeholder="npm run dev"></label>
+    ${oscSettingsFields()}</div>`, "追加", form => {
+    const team = activeTeam();
+    const name = formText(form, "machineName");
+    if (!name) return false;
+    if (team.machines.some(machine => machine.name === name)) {
+      form.elements.machineName.setCustomValidity("このチームで使用中の名前です。");
+      form.elements.machineName.reportValidity();
+      return false;
+    }
+    const start = form.elements.startCommand.value.trim();
+    const rule = formOscRule(form);
+    return write(teamPath(team.id) + "/machines", "POST", { name, command: start, status: start ? "running" : "waiting" },
+      machine => {
+        rememberSelection(team.id, machine.id);
+        try {
+          saveMachineOscRule(machine.id, rule);
+          announce(name + "を追加しました。");
+        } catch {
+          machineOscRules.set(machine.id, rule);
+          announce(name + "を追加しました。通知設定はこの画面を開いている間だけ有効です。");
+        }
+      });
+  }),
+  "edit-machine-osc": () => {
+    const machine = activeMachine();
+    if (!machine || machineActor !== "operator") return;
+    openModal(oscSettingsTitle, oscSettingsFields(machine.oscRule), "保存", form => {
+      const rule = formOscRule(form);
+      try {
+        saveMachineOscRule(machine.id, rule);
+        const current = activeMachine();
+        if (current?.id === machine.id) current.oscRule = rule;
+        announce("通知設定を保存しました。");
+      } catch {
+        announce("通知設定を保存できませんでした。ブラウザーの保存設定をご確認ください。");
+        return false;
+      }
+    });
+  },
+  "machine-osc": () => {
+    const machine = activeMachine();
+    if (!isAttached(machine) || machineAccess(machine) !== "operate") return;
+    const command = /Windows/i.test(navigator.platform)
+      ? `powershell -NoProfile -Command "[Console]::Write([string][char]27 + ']7501;GYUMU OSC test' + [char]7 + [char]27 + ']7577;GYUMU OSC test' + [char]7)"`
+      : "printf '\\033]7501;GYUMU OSC test\\007\\033]7577;GYUMU OSC test\\007'";
+    sendWS({ type: "pty.input", data: command + "\r\n" });
+  },
+  "machine-status": () => {
+    const machine = activeMachine();
+    const path = itemPath(state.activeTeam, "machines", machine.id);
+    openModal("機械の状態を切替", `<label class="field">${escape(machine.name)}<select name="machineStatus">
+      ${Object.entries(machineStatuses).map(([key, label]) =>
+        `<option value="${escape(key)}" ${key === machine.status ? "selected" : ""}>${label}</option>`).join("")}
+      </select></label>`, "切替", form => write(path, "PUT", { status: form.elements.machineStatus.value }));
+  },
+  "machine-read": () => markRead(state.activeTeam, activeMachine().id, true),
+  "machine-permission": ({ id, value }) => {
+    if (machineActor !== "operator") return;
+    const machine = activeMachine();
+    return write(itemPath(state.activeTeam, "machines", machine.id), "PUT",
+      { permissions: { ...machine.grants, [id]: value } }, undefined, "機械の権限を保存しました。");
+  },
+  "permission-page": ({ value }) => { permissionPage += Number(value); render(); },
+  "main-tab": ({ value }) => {
+    state.tab = value;
+    render();
+    if (value === "agents") loadPersonaNotes(activeAgent());
+  },
+  "add-team": () => openModal("チームを追加", textField("チーム名", "teamName"), "追加", form => {
+    const name = formText(form, "teamName");
+    if (!name) return false;
+    if (state.teams.some(team => team.name === name)) {
+      form.elements.teamName.setCustomValidity("このチーム名は使われています。");
+      form.elements.teamName.reportValidity();
+      return false;
+    }
+    return write("/api/teams", "POST", { name }, team => rememberSelection(team.id), name + "を追加しました。");
+  }),
+  "delete-team": () => {
+    if (state.teams.length <= 1) return;
+    const team = activeTeam();
+    confirmDelete("チーム", team.name,
+      `所属するボディ ${team.bodies.length} 件と機械 ${team.machines.length} 件を削除します。セッションを切断し、実行中のコマンドを停止します。チャット・端末の履歴と成果物の参照も削除されます。`, () =>
+      write(teamPath(team.id), "DELETE", {}, () => {
+        [...team.bodies, ...team.machines].forEach(discardSessionDrafts);
+        selectedSessions.delete(team.id);
+        bodyView = "chat";
+        machineActor = "operator";
+        permissionPage = 0;
+      }, team.name + "を削除しました。"));
+  },
+  "delete-body": () => {
+    const body = activeBody();
+    if (!body) return;
+    confirmDelete("ボディ", body.name,
+      "稼働中のセッションを切断します。チャット・端末の履歴、保留中の指示が削除されます。", () =>
+      write(itemPath(state.activeTeam, "bodies", body.id), "DELETE", {}, () => {
+        discardSessionDrafts(body);
+        bodyView = "chat";
+      }, body.name + "を削除しました。"));
+  },
+  "delete-machine": () => {
+    const machine = activeMachine();
+    if (!machine || machineActor !== "operator") return;
+    confirmDelete("機械", machine.name,
+      "実行中のコマンドを停止してセッションを切断します。端末の履歴、未読通知、エージェント格への権限設定が削除されます。", () =>
+      write(itemPath(state.activeTeam, "machines", machine.id), "DELETE", {}, () => {
+        discardSessionDrafts(machine);
+        bodyView = "chat";
+        permissionPage = 0;
+      }, machine.name + "を削除しました。"));
+  },
+  "select-agent": ({ id }) => {
+    state.activeAgent = id;
+    resetAgentView();
+    render();
+    loadPersonaNotes(activeAgent());
+  },
+  "new-agent": () => openModal("エージェント格を作る", textField("名前", "agentName", freshAgentName()), "作成", form => {
+    const name = form.elements.agentName.value.trim();
+    if (!checkAgentName(form.elements.agentName, name)) return false;
+    return write("/api/personas", "POST", { id: nextId("agent"), name }, agent => {
+      state.activeAgent = agent.id;
+      resetAgentView();
+    }, name + "を作成しました。");
+  }),
+  "copy-agent": () => {
+    const source = activeAgent();
+    const base = source.name.slice(0, 24) + "の複製";
+    let name = base;
+    let index = 2;
+    while (state.agents.some(agent => agent.name === name)) name = base + " " + index++;
+    return write(personaPath(source.id) + "/duplicate", "POST", { new_id: nextId("agent"), name }, copy => {
+      if (iconSettings.selections?.[source.id]) {
+        iconSettings.selections[copy.id] = source.icon;
+        savePreferences();
+      }
+      const images = personaIcons(source.id);
+      if (images) saveMedia([[personaIconKey(copy.id), images]])
+        .then(() => render(undefined, true), error => reportError(error, "画像設定の複製"));
+      state.activeAgent = copy.id;
+      resetAgentView();
+    }, name + "を作成しました。");
+  },
+  "delete-agent": () => {
+    const agent = activeAgent();
+    if (!canDeleteAgent(agent)) return;
+    confirmDelete("エージェント格", agent.name,
+      "この格の設定を削除します。呼び出し済みのボディは履歴を保持し、標準アイコンで表示されます。", () =>
+      write(personaPath(agent.id), "DELETE", {}, () => {
+        personaNotes.delete(agent.id);
+        modelDrafts.delete(agent.id);
+        if (iconSettings.selections) delete iconSettings.selections[agent.id];
+        savePreferences();
+        if (personaIcons(agent.id)) saveMedia([[personaIconKey(agent.id), undefined]])
+          .catch(error => reportError(error, "画像設定の削除"));
+        slots.forEach((_, slot) => drafts.delete(agent.id + "-" + slot));
+        resetAgentView();
+      }, agent.name + "を削除しました。"));
+  },
+  "icon-picker": async () => {
+    const agent = activeAgent();
+    if (!await mediaReady) {
+      announce("画像の保存領域を読み込めませんでした。ブラウザーの保存設定をご確認ください。");
+      return;
+    }
+    if (activeAgent()?.id !== agent.id || state.tab !== "agents" || modal.open) return;
+    iconEditor = {
+      agentId: agent.id, slot: "base", assets: new Map(),
+      choices: { base: baseIcon(agent), ...personaIcons(agent.id) }
+    };
+    showIcons();
+  },
+  "icon-slot": ({ value }) => {
+    iconEditor.slot = value;
+    showIcons('[data-action="icon-slot"][aria-pressed="true"]');
+  },
+  "set-icon": ({ id }) => {
+    iconEditor.choices[iconEditor.slot] = id;
+    showIcons('[data-action="set-icon"][aria-pressed="true"]');
+  },
+  "clear-state-icon": () => {
+    delete iconEditor.choices[iconEditor.slot];
+    showIcons('[data-action="icon-slot"][aria-pressed="true"]');
+  },
+  "back-to-icons": () => showIcons('[data-action="draw-icon"]'),
+  "upload-icon": () => document.querySelector("#icon-file").click(),
+  "agent-generation": () => {
+    const agent = activeAgent();
+    const bodies = state.teams.flatMap(team => team.bodies.filter(body => body.agentId === agent.id)
+      .map(body => ({ team, body })));
+    if (!bodies.length) {
+      openModal("世代交代", "<p>この格をチームに呼び出すと、ボディの世代を更新できます。</p>");
+      return;
+    }
+    openModal("世代交代", `<label class="field">ボディ<select name="target">${bodies.map(({ team, body }, index) =>
+      `<option value="${index}">${escape(team.name)} / ${escape(body.name)}</option>`).join("")}</select></label>`,
+      "更新", form => {
+        const { team, body } = bodies[Number(form.elements.target.value)];
+        return nextGeneration(team.id, body);
+      });
+  },
+  "summon-agent": () => {
+    const agent = activeAgent();
+    openModal("チームへよびだす", `<label class="field">チーム<select name="teamId">${state.teams.map(team =>
+      `<option value="${escape(team.id)}" ${team.id === state.activeTeam ? "selected" : ""}>${escape(team.name)}</option>`).join("")}</select></label>`,
+      "よびだす", form => {
+        return summon(agent, form.elements.teamId.value);
+      });
+  },
+  "summon-picker": () => {
+    if (!state.agents.length) {
+      openModal("よびだす", "<p>エージェント格のボックスで＋ボタンを選び、呼び出す格を作ってください。</p>");
+      return;
+    }
+    openModal("ボディを追加",
+      `<label class="field">エージェント格<select name="agentId">${state.agents.map(agent =>
+        `<option value="${escape(agent.id)}">${escape(agent.name)} / GEN ${agent.gen}</option>`).join("")}</select></label>`,
+      "追加 ▶", form => summon(state.agents.find(agent => agent.id === form.elements.agentId.value)));
+  },
+  "slot-tab": ({ value }) => {
+    slotIndex = Number(value);
+    render();
+  },
+  "save-slot": () => {
+    const agent = activeAgent();
+    const slot = slotIndex;
+    const key = agent.id + "-" + slot;
+    const text = document.querySelector("#slot-text").value;
+    return write(personaPath(agent.id) + "/" + noteFields[slot], "PUT", { text }, () => {
+      if (agent.notes) agent.notes[slot] = text;
+      if (drafts.get(key) === text) drafts.delete(key);
+    }, slots[slot][0] + " を保存しました。");
+  },
+  "preview-slots": async () => {
+    const agent = activeAgent();
+    try {
+      const preview = await request(personaPath(agent.id) + "/composed");
+      if (!modal.open && state.tab === "agents" && activeAgent()?.id === agent.id) {
+        openModal("合成プレビュー", `<pre class="preview" tabindex="0">${escape(preview.text)}</pre>`);
+      }
+    } catch (error) {
+      reportError(error, "合成プレビューの取得");
+    }
+  },
+  "equipment-detail": ({ kind, id }) => openEquipmentDetail(kind, id),
+  "toggle-equipment": ({ kind, id }) => {
+    const agent = activeAgent();
+    const equipped = !agent[kind].includes(id);
+    const allIds = agent[equipmentFields[kind]] ?? [];
+    const ids = equipped ? [...allIds, id] : allIds.filter(value => value !== id);
+    return updatePersona(agent, { [equipmentFields[kind]]: ids }, () => {
+      for (const button of document.querySelectorAll('[data-action="toggle-equipment"]')) {
+        if (button.dataset.kind === kind && button.dataset.id === id) button.setAttribute("aria-checked", equipped);
+      }
+    });
+  },
+  "equipment-page": ({ kind, value }) => {
+    const pages = state.tab === "library" ? libraryPage : equipmentPage;
+    pages[kind] += Number(value);
+    render();
+  },
+  "edit-library-item": ({ kind, id }) => editLibraryItem(kind, id),
+  "delete-library-item": ({ kind, id }) => {
+    const item = libraryItem(kind, id);
+    if (!item) return;
+    confirmDelete(libraryKinds[kind].label, item.name,
+      kind === "machines" ? "共有ライブラリの機械テンプレートから削除します。"
+        : "共有ライブラリから削除し、装備一覧と合成コンテキストから外します。", () =>
+      write(libraryPath(kind, id), "DELETE", {}, undefined, item.name + "を削除しました。"));
+  },
+  "add-artifact": addArtifact,
+  "add-briefing": addBriefing,
+  "body-view": ({ value }) => {
+    bodyView = value;
+    render();
+  },
+  "briefing-page": ({ value }) => {
+    const body = activeBody();
+    if (!body?.briefings?.length) return;
+    const page = (briefingPages.get(body.id) ?? 0) + Number(value);
+    if (!Number.isInteger(page) || page < 0 || page >= body.briefings.length) return;
+    briefingPages.set(body.id, page);
+    render();
+  },
+  "briefing-zoom": ({ value }) => {
+    const body = activeBody();
+    const visual = body && activeBriefing(body)?.visuals[value];
+    if (visual) openModal(visual.title, briefingVisual(visual));
+  },
+  "preview-artifact": data => {
+    const artifact = findArtifact(data);
+    if (!artifact) return;
+    const team = state.teams.find(team => team.id === data.team);
+    openModal("成果物プレビュー", `<h3>${escape(artifact.title)}</h3>
+      <div class="panel-title"><code class="artifact-path">${escape(artifact.path)}</code>
+        ${copyArtifactButton(team, artifact)}</div>
+      ${artifact.kind === "diff" ? diffView(team, artifact)
+        : `<pre class="preview" tabindex="0">${escape(artifact.content ?? "プレビューできる内容はありません。")}</pre>`}`);
+    refreshDiffComments();
+  },
+  "diff-save": async (data, button) => {
+    if (!findArtifact(data)) return;
+    const preview = button.closest(".diff-preview");
+    const range = diffRange(preview, true);
+    if (!range) return;
+    const field = preview.querySelector("textarea");
+    const text = field.value.trim();
+    if (!text) {
+      field.setCustomValidity("説明・変更理由を入力してください。");
+      field.reportValidity();
+      return;
+    }
+    const path = itemPath(data.team, "artifacts", data.artifact) + "/comments";
+    const saved = await write(path, "POST", { ...range, text, author: "あなた" }, comment => {
+      const artifact = findArtifact(data);
+      if (artifact) (artifact.comments ??= []).push(comment);
+      refreshDiffComments();
+    });
+    const current = diffRange(preview);
+    if (saved && preview.isConnected && field.value.trim() === text && current?.line === range.line && current.end_line === range.end_line) {
+      field.value = "";
+      preview.querySelector('[name="diffStart"]').value = "";
+      preview.querySelector('[name="diffEnd"]').value = "";
+      delete preview.dataset.anchor;
+      preview.removeAttribute("data-awaiting-end");
+      highlightDiffRange(preview);
+    }
+  },
+  "diff-copy-prompt": (data, button) => {
+    const artifact = findArtifact(data);
+    if (!artifact) return;
+    const range = diffRange(button.closest(".diff-preview"), true);
+    if (!range) return;
+    const excerpt = artifact.content.replace(/\r\n/g, "\n").split("\n").slice(range.line - 1, range.end_line).join("\n");
+    return copyText(`${artifact.path} の差分 ${diffRangeLabel(range.line, range.end_line)} について、変更理由と意図を説明してください。\n\n${excerpt}`, button);
+  },
+  "diff-delete": data => {
+    if (!findArtifact(data)?.comments?.some(comment => comment.id === data.id)) return;
+    const path = itemPath(data.team, "artifacts", data.artifact) + "/comments/" + encodeURIComponent(data.id);
+    return write(path, "DELETE", undefined, () => {
+      const artifact = findArtifact(data);
+      if (artifact?.comments) artifact.comments = artifact.comments.filter(comment => comment.id !== data.id);
+      refreshDiffComments();
+    });
+  },
+  "copy-artifact": (data, button) => {
+    const artifact = findArtifact(data);
+    if (artifact) copyText(artifact.path, button);
+  },
+  "body-status": ({ id }) => {
+    const body = activeTeam().bodies.find(item => item.id === id);
+    const path = itemPath(state.activeTeam, "bodies", id);
+    openModal("状態の手動介入", `<p class="small muted">通常はボディ・GYUMU・TTJが自動更新します。人間の手動操作は一時保留（セッション停止）・再開・中止などに使います。</p>
+      <label class="field">${escape(body.name)}<select name="bodyStatus">
+      ${Object.entries(statuses).map(([key, label]) => `<option value="${escape(key)}" ${key === body.status ? "selected" : ""}>${label}</option>`).join("")}
+      </select></label>`, "反映", form => write(path, "PUT", { status: form.elements.bodyStatus.value }));
+  },
+  "body-generation": ({ id }) => nextGeneration(state.activeTeam, activeTeam().bodies.find(body => body.id === id)),
+  "draw-icon": drawIcon,
+  "paint-pixel": (_, button) => {
+    const color = document.querySelector("#pixel-color").value;
+    button.dataset.color = color;
+    button.style.setProperty("--pixel", color);
+    button.setAttribute("aria-pressed", Boolean(color));
+  },
+  "toggle-model-menu": () => {
+    const menu = document.querySelector("#model-menu");
+    const input = document.querySelector("#model");
+    if (!menu || !input) return;
+    const open = menu.hidden;
+    menu.hidden = !open;
+    input.setAttribute("aria-expanded", String(open));
+    if (open) input.focus();
+  },
+  "pick-model": ({ value }) => {
+    const agent = activeAgent();
+    const input = document.querySelector("#model");
+    const menu = document.querySelector("#model-menu");
+    if (!agent || !input) return;
+    input.value = value ?? "";
+    if (menu) menu.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    modelDrafts.set(agent.id, input.value);
+    scheduleModelSave(agent.id);
+    const cmd = document.querySelector("#execution-command");
+    if (cmd) cmd.textContent = command({ ...agent, cli_preview: "", model: input.value });
+  },
+  "retry-workspace": () => refreshWorkspace(),
+  "close-modal": () => closeModal()
+};
+
+const search = document.querySelector("#global-search");
+const searchResults = document.querySelector("#search-results");
+const reopen = document.querySelector("#window-reopen");
+
+function applyWorkspaceVisibility(visible) {
+  workspace.inert = false;
+  workspace.hidden = !visible;
+  reopen.hidden = visible;
+  render();
+  if (visible) document.querySelector("#main-tabs [aria-pressed=true]")?.focus();
+  else reopen.querySelector("button").focus();
+}
+
+function setWorkspace(visible, close = false) {
+  if (workspace.classList.contains("window-closing")) return;
+  if (close && !workspace.hidden) {
+    workspace.inert = true;
+    syncPTY();
+    dismissTooltip(true);
+    animateWindow(workspace, "closing", () => applyWorkspaceVisibility(false));
+  } else {
+    applyWorkspaceVisibility(visible);
+  }
+}
+
+function searchEntries() {
+  const matches = [];
+  for (const agent of state.agents) matches.push([agent.name, "エージェント格", "search-agent", { id: agent.id }]);
+  for (const team of state.teams) {
+    matches.push([team.name, "チーム", "open-team", { team: team.id }]);
+    for (const body of team.bodies) matches.push([body.name, team.name + " / ボディ", "open-body", { team: team.id, id: body.id }]);
+    for (const machine of team.machines) matches.push([machine.name, team.name + " / 機械", "open-machine", { team: team.id, id: machine.id }]);
+  }
+  return matches;
+}
+
+function renderSearch() {
+  const query = search.value.trim().normalize("NFKC").toLocaleLowerCase();
+  searchResults.hidden = !query;
+  if (!query) return;
+  const matches = searchEntries().filter(([name, label]) =>
+    (name + " " + label).normalize("NFKC").toLocaleLowerCase().includes(query));
+  searchResults.innerHTML = matches.map(([name, label, commandName, data]) =>
+    action(commandName, escape(name) + ' <span class="small">' + escape(label) + '</span>',
+      Object.entries(data).map(([key, value]) => `data-${key}="${escape(value)}"`).join(" "))
+  ).join("") || '<p class="empty">一致する項目がありません。</p>';
+}
+
+handlers["search-agent"] = ({ id }) => {
+  state.tab = "agents";
+  handlers["select-agent"]({ id });
+  screen.querySelector('[data-action="select-agent"][aria-pressed=true]')?.focus();
+};
+
+motionPreference.addEventListener("change", renderChrome);
+search.addEventListener("focus", renderSearch);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") dismissTooltip();
+  if (event.key === "Escape" && !searchResults.hidden) {
+    search.focus();
+    searchResults.hidden = true;
+    return;
+  }
+  if (event.target === search && !searchResults.hidden && ["ArrowDown", "Enter"].includes(event.key)) {
+    const first = searchResults.querySelector("button");
+    if (!first) return;
+    event.preventDefault();
+    if (event.key === "Enter") first.click();
+    else first.focus();
+  }
+});
+
+document.addEventListener("focusin", event => {
+  if (!event.target.closest(".search-wrap")) searchResults.hidden = true;
+  if (event.target.matches("input:not([type=file]):not([type=checkbox]), select, textarea:not(.clipboard-buffer)")) travelLight(event.target, null, 240);
+});
+
+async function copyText(value, button, event) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const previous = document.activeElement;
+    const buffer = document.createElement("textarea");
+    buffer.className = "clipboard-buffer";
+    buffer.readOnly = true;
+    buffer.tabIndex = -1;
+    buffer.value = value;
+    (modal.open ? modal : document.fullscreenElement || document.body).append(buffer);
+    try {
+      buffer.focus({ preventScroll: true });
+      buffer.select();
+      if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+    } catch {
+      announce("コピーできませんでした。 " + value);
+      return;
+    } finally {
+      buffer.remove();
+      previous?.focus({ preventScroll: true });
+    }
+  }
+  announce("コピーしました。 " + value);
+  travelLight(button, event);
+}
+
+screen.addEventListener("click", event => {
+  const button = event.target.closest('button[data-action="copy-session"]');
+  if (!button) return;
+  event.stopPropagation();
+  searchResults.hidden = true;
+  copyText(button.dataset.session, button, event);
+}, { capture: true });
+
+modalContent.addEventListener("click", event => {
+  const row = event.target.closest(".diff-row[data-line]");
+  if (row) selectDiffLine(row, event.shiftKey);
+});
+
+document.addEventListener("click", event => {
+  if (!event.target.closest(".search-wrap")) searchResults.hidden = true;
+  const button = event.target.closest("button");
+  if (!button || button.disabled || button.getAttribute("aria-disabled") === "true" || button.closest("[inert]")) return;
+  const fromSearch = searchResults.contains(button);
+  const data = actionData(button);
+  if (data.action) handlers[data.action]?.(data, button);
+  if (fromSearch) {
+    search.value = "";
+    searchResults.hidden = true;
+    if (document.activeElement === document.body) screen.querySelector("button")?.focus();
+  }
+  const replacement = Array.from(document.querySelectorAll("button[data-action]")).find(candidate =>
+    Object.entries(data).every(([key, value]) => candidate.dataset[key] === value) &&
+    candidate.getAttribute("aria-pressed") === "true");
+  const target = button.isConnected && !fromSearch ? button : replacement || document.activeElement;
+  if (target !== document.body) travelLight(target.closest(".roster-row") || target, target === button ? event : null);
+});
+
+modal.addEventListener("cancel", event => {
+  event.preventDefault();
+  closeModal();
+});
+
+secretaryPanel.addEventListener("cancel", event => {
+  event.preventDefault();
+  handlers["secretary-close"]();
+});
+
+document.addEventListener("visibilitychange", () => {
+  syncPTY();
+  updateConnection();
+});
+new ResizeObserver(resizePTY).observe(screen);
+
+modalForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (modalForm.inert || modalSubmit.disabled || !modalHandler) return;
+  modalSubmit.disabled = true;
+  let result;
+  try {
+    result = await modalHandler(modalForm);
+  } catch (error) {
+    reportError(error);
+    result = false;
+  } finally {
+    modalSubmit.disabled = false;
+  }
+  if (result === false) return;
+  closeModal(() => render(state.tab === "party" ? '.roster-entry[aria-pressed="true"]' : undefined, true));
+});
+
+document.addEventListener("input", event => {
+  const field = event.target;
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.setCustomValidity("");
+  if (field.name === "diffStart" || field.name === "diffEnd") {
+    const preview = field.closest(".diff-preview");
+    preview.querySelector('[name="diffEnd"]').setCustomValidity("");
+    delete preview.dataset.anchor;
+    preview.removeAttribute("data-awaiting-end");
+    highlightDiffRange(preview);
+  }
+  if (field === search) renderSearch();
+  if (field.id === "slot-text") drafts.set(activeAgent().id + "-" + slotIndex, field.value);
+  if (field.id === "chat-input") drafts.set(activeBody().id + "-chat", field.value);
+  if (field.id === "terminal-input") drafts.set((activeMachine() || activeBody()).id + "-pty", field.value);
+  if (field.id === "secretary-input") secretaryDraft = field.value;
+  if (field.id === "model") {
+    const agent = activeAgent();
+    modelDrafts.set(agent.id, field.value);
+    scheduleModelSave(agent.id);
+    document.querySelector("#execution-command").textContent = command({ ...agent, cli_preview: "", model: field.value });
+  }
+  if (field.name === "briefingOption") drafts.set(field.closest("[data-briefing]").dataset.briefing + "-option", Number(field.value));
+});
+
+document.addEventListener("change", async event => {
+  const field = event.target;
+  if (field.matches("select, input[type=checkbox]")) travelLight(field, null, 220);
+  if (field.id === "team-switch") enterTeam(field.value);
+  if (field.id === "machine-template") {
+    const template = libraryItem("machines", field.value);
+    const { machineName, startCommand } = field.form.elements;
+    machineName.value = template?.name ?? "";
+    machineName.setCustomValidity("");
+    startCommand.value = template?.command ?? "";
+    syncOscFields(field.form, template?.oscRule ?? "all");
+  }
+  if (field.name === "oscMode") syncOscFields(field.form);
+  if (field.id === "machine-actor") {
+    machineActor = field.value;
+    render("#machine-actor");
+  }
+  if (field.form?.id === "execution-policy") {
+    const agent = activeAgent();
+    policyDrafts.set(agent.id, {
+      ...agent.policy, ...policyDrafts.get(agent.id), [field.name]: field.checked
+    });
+  }
+  if (field.id === "provider") {
+    const agent = activeAgent();
+    const provider = field.value;
+    const model = providers[provider]?.[0] ?? "";
+    const previousDraft = modelDrafts.get(agent.id);
+    const saved = await updatePersona(agent, { provider, model }, () => {
+      if (modelDrafts.get(agent.id) === previousDraft) modelDrafts.delete(agent.id);
+    });
+    if (!saved && field.isConnected) field.value = agent.provider;
+  }
+  if (field.id === "icon-file") {
+    const [file] = field.files;
+    field.value = "";
+    saveIcon(file);
+  }
+});
+
+screen.addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.target;
+  if (form.id === "execution-policy") {
+    const agent = activeAgent();
+    const draft = policyDrafts.get(agent.id);
+    const policy = Object.fromEntries(Object.keys(executionPermissions)
+      .map(name => [name, form.elements[name].checked]));
+    await updatePersona(agent, { policy }, () => {
+      if (policyDrafts.get(agent.id) === draft) policyDrafts.delete(agent.id);
+    }, "実行権限を保存しました。");
+    return;
+  }
+  const machine = activeMachine();
+  const body = activeBody();
+  if (form.id === "terminal-form" || form.id === "machine-form") {
+    const session = machine || body;
+    const input = form.querySelector("#terminal-input");
+    if (!isAttached(session) || (machine && machineAccess(machine) !== "operate") || !input.value.length) return;
+    if (sendWS({ type: "pty.input", data: input.value + "\r\n" })) {
+      drafts.delete(session.id + "-pty");
+      input.value = "";
+      input.focus();
+    } else announce("端末との接続を確認してください。");
+    return;
+  }
+  if (!body) return;
+  if (form.id === "briefing-form") {
+    const briefing = activeBriefing(body);
+    const selected = form.elements.briefingOption.value;
+    if (!selected || !briefing?.options[Number(selected)]) return;
+    const key = briefing.id + "-option";
+    const option = Number(selected);
+    await write(itemPath(state.activeTeam, "briefings", briefing.id) + "/select", "POST", { option }, () => {
+      if (drafts.get(key) === option) drafts.delete(key);
+    });
+    return;
+  }
+  if (form.id === "chat-form") {
+    const value = form.querySelector("#chat-input").value;
+    const message = value.trim();
+    if (!message) return;
+    const key = body.id + "-chat";
+    drafts.set(key, value);
+    await write(itemPath(state.activeTeam, "bodies", body.id) + "/chat", "POST", { message }, () => {
+      if (drafts.get(key) === value) drafts.delete(key);
+    });
+  }
+});
+
+secretaryPanel.addEventListener("submit", event => {
+  event.preventDefault();
+  const question = secretaryPanel.querySelector("#secretary-input").value.trim();
+  if (question) askSecretary(question);
+});
+
+document.querySelector(".emblem").innerHTML = spriteArt("base");
+secretary.innerHTML = action("secretary-toggle", sprite("base") + '<span class="button-label">秘書LLM</span>',
+  'class="secretary-toggle" aria-haspopup="dialog" aria-controls="secretary-panel" aria-expanded="false"');
+render();
+const mediaReady = loadMedia().then(() => {
+  if (state.loaded) render(undefined, true);
+  return true;
+}, () => false);
+refreshWorkspace();
+connectWS();
+</script>
+</body>
+</html>

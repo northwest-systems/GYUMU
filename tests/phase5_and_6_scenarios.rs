@@ -424,6 +424,18 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
     let gen2_ctx = fs::read_to_string(rb["context_file"].as_str().unwrap()).unwrap();
     assert!(gen2_ctx.contains("HANDOFF_FROM_GEN1_TO_GEN2"));
 
+    // Enable automatic split explicitly on the default profile for this split scenario.
+    let mut default_profile = rt
+        .profiles
+        .load(&gyumu::core::ProfileId::default_profile())
+        .unwrap();
+    default_profile.config.policy.allow_auto_split = true;
+    fs::write(
+        default_profile.dir.join("profile.toml"),
+        toml::to_string_pretty(&default_profile.config).unwrap(),
+    )
+    .unwrap();
+
     // The public split path creates a new Task, Ticket, Job and Worker atomically.
     let split = rt
         .split(

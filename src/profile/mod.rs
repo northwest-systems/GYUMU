@@ -96,7 +96,7 @@ impl Default for LimitsConfig {
 pub struct PolicyConfig {
     #[serde(default = "default_true")]
     pub allow_split: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub allow_auto_split: bool,
     #[serde(default)]
     pub allow_inline_shell: bool,
@@ -118,7 +118,7 @@ impl Default for PolicyConfig {
     fn default() -> Self {
         Self {
             allow_split: true,
-            allow_auto_split: true,
+            allow_auto_split: false,
             allow_inline_shell: false,
             allow_subagents: false,
             allow_shell_launch: false,
