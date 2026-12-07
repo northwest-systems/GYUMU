@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -98,6 +98,14 @@ pub enum Commands {
     Status {
         #[arg(long)]
         json: bool,
+        /// Read team status and notifications from the UI workspace.
+        #[arg(long, requires = "json")]
+        workspace: bool,
+    },
+    /// Send an OSC 7577 chat reply through the current GYUMU terminal.
+    Reply {
+        #[arg(long)]
+        message: String,
     },
     /// List sessions (LLM and Shell)
     Ps {
@@ -565,10 +573,32 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
+    if matches!(
+        cli.command,
+        Commands::Status {
+            workspace: true,
+            ..
+        }
+    ) {
+        let status = crate::ui::workspace_status(&project_root, data_dir)?;
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    if let Commands::Reply { message } = &cli.command {
+        if message.trim().is_empty() {
+            return Err(GyumuError::InvalidArgument("reply message is empty".into()));
+        }
+        let payload = crate::ui::encode_base64(message.as_bytes());
+        let terminal = if cfg!(windows) { "CONOUT$" } else { "/dev/tty" };
+        let mut terminal = std::fs::OpenOptions::new().write(true).open(terminal)?;
+        write!(terminal, "\x1b]7577;msg={payload}\x07")?;
+        return Ok(());
+    }
+
     let rt = GyumuRuntime::open(&project_root, data_dir)?;
 
     match cli.command {
-        Commands::Init { .. } | Commands::Ui { .. } => unreachable!(),
+        Commands::Init { .. } | Commands::Ui { .. } | Commands::Reply { .. } => unreachable!(),
         Commands::Doctor { json: as_json } => {
             let report = rt.doctor()?;
             if as_json {
@@ -747,7 +777,7 @@ pub fn run() -> Result<()> {
                 println!("Closed shell pane for {ind_id}");
             }
         },
-        Commands::Status { json: as_json }
+        Commands::Status { json: as_json, .. }
         | Commands::Ps { json: as_json }
         | Commands::Sessions { json: as_json } => {
             let rows = rt.list_sessions()?;

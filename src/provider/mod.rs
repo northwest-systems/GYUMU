@@ -124,12 +124,28 @@ pub fn build_adapter(kind: ProviderKind) -> Result<Box<dyn ProviderAdapter>> {
 }
 
 pub(crate) fn which_binary(name: &str) -> Option<String> {
-    let out = Command::new("which").arg(name).output().ok()?;
-    if !out.status.success() {
-        return None;
+    #[cfg(windows)]
+    {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .flat_map(|dir| {
+                ["exe", "com", "cmd", "bat"]
+                    .into_iter()
+                    .map(move |ext| dir.join(format!("{name}.{ext}")))
+            })
+            .find(|file| file.is_file())
+            .map(|file| file.to_string_lossy().into_owned())
     }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if path.is_empty() { None } else { Some(path) }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("which").arg(name).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if path.is_empty() { None } else { Some(path) }
+    }
 }
 
 pub(crate) fn probe_version(program: &str) -> Option<String> {

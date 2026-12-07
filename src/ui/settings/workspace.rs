@@ -5,13 +5,24 @@ use serde::Serialize;
 
 use super::*;
 use crate::context::{PersonaEquipment, compose_persona_markdown};
-use crate::ui::pty_hub::{PtyLaunchSpec, PtyTargetPlan};
+use crate::core::ids::IndividualId;
+use crate::profile::SECRETARY_ID;
+use crate::ui::pty_hub::{PtyCommand, PtyLaunchSpec, PtyTargetPlan};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Workspace {
     teams: Vec<Team>,
     library: Library,
     secretary: Secretary,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notifications: Vec<Notification>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Notification {
+    target: String,
+    payload: String,
+    time: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,8 +220,14 @@ struct LibraryEdit {
 
 #[derive(Serialize, Deserialize)]
 struct Secretary {
+    #[serde(default = "default_secretary_persona")]
+    pub persona_id: String,
     notes: Vec<String>,
     chat: Vec<Message>,
+}
+
+fn default_secretary_persona() -> String {
+    SECRETARY_ID.into()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -287,16 +304,68 @@ struct BriefingSelection {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SecretaryRequest {
-    message: String,
-    query: Option<SecretaryQuery>,
+struct SecretaryEdit {
+    persona_id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SecretaryQuery {
-    Blocked,
-    Stalled,
+pub(crate) fn workspace_status(project: &Path, data: Option<&Path>) -> Result<Value> {
+    let settings = Settings {
+        project: project.canonicalize()?,
+        data: DataPaths::user_data_root(data)?,
+    };
+    let claimed_persona = std::env::var_os("GYUMU_PERSONA_ID");
+    let individual = std::env::var_os("GYUMU_INDIVIDUAL_ID");
+    let lease = std::env::var_os("GYUMU_LEASE_TOKEN");
+    if claimed_persona.is_some() || individual.is_some() || lease.is_some() {
+        let unauthorized = || GyumuError::Unauthorized("workspace read permission required".into());
+        let store = settings.profiles()?;
+        let persona = if lease.is_some() {
+            let runtime = settings.open_runtime().map_err(|_| unauthorized())?;
+            let caller = runtime
+                .resolve_caller_from_env(true)
+                .map_err(|_| unauthorized())?;
+            runtime
+                .store
+                .get_individual(&caller.individual_id)?
+                .ok_or_else(unauthorized)?
+                .profile_id
+        } else if let Some(individual) = individual {
+            let id = IndividualId::parse(individual.into_string().map_err(|_| unauthorized())?)
+                .map_err(|_| unauthorized())?;
+            let mut workspace = settings.load_workspace()?;
+            if id.as_str() == SECRETARY_ID {
+                ProfileId::parse(workspace.secretary.persona_id).map_err(|_| unauthorized())?
+            } else {
+                workspace
+                    .body_mut(id.as_str())
+                    .ok_or_else(unauthorized)?
+                    .persona_id
+                    .clone()
+            }
+        } else {
+            ProfileId::parse(
+                claimed_persona
+                    .clone()
+                    .ok_or_else(unauthorized)?
+                    .into_string()
+                    .map_err(|_| unauthorized())?,
+            )
+            .map_err(|_| unauthorized())?
+        };
+        if claimed_persona.is_some_and(|claimed| claimed != persona.as_str())
+            || !store
+                .load(&persona)
+                .map_err(|_| unauthorized())?
+                .config
+                .policy
+                .allow_workspace_read
+        {
+            return Err(unauthorized());
+        }
+    }
+    let mut status = settings.load_workspace()?.status_view();
+    redact_strings(&mut status);
+    Ok(status)
 }
 
 impl Settings {
@@ -323,7 +392,7 @@ impl Settings {
         team_id: Option<&str>,
         id: &str,
         body: Value,
-        deliver: impl Fn(&str, &str) -> bool,
+        mut deliver: impl FnMut(&str, &str) -> bool,
     ) -> Result<Option<Value>> {
         let mut workspace = self.load_workspace()?;
         let Some(target) = workspace
@@ -347,24 +416,90 @@ impl Settings {
         Ok(Some(response))
     }
 
+    pub(super) fn workspace_secretary_chat(
+        &self,
+        body: Value,
+        mut deliver: impl FnMut(&str, &str) -> bool,
+    ) -> Result<Value> {
+        check_editable(&body)?;
+        let request: ChatRequest = serde_json::from_value(body)?;
+        if request.message.trim().is_empty()
+            || request
+                .message
+                .chars()
+                .any(|ch| ch.is_control() && ch != '\n')
+        {
+            return Err(invalid());
+        }
+        let mut workspace = self.load_workspace()?;
+        if !deliver(SECRETARY_ID, &request.message) {
+            return Ok(json!({"delivered": false}));
+        }
+        workspace
+            .secretary
+            .chat
+            .push(Message::new(true, request.message));
+        self.save_workspace(&workspace)?;
+        let mut response = workspace.secretary_view();
+        response["delivered"] = json!(true);
+        redact_strings(&mut response);
+        Ok(response)
+    }
+
+    pub(in crate::ui) fn record_osc7501_notification(
+        &self,
+        target: &str,
+        payload: String,
+    ) -> Result<()> {
+        let mut workspace = self.load_workspace()?;
+        if target == SECRETARY_ID
+            || workspace.teams.iter().any(|team| {
+                team.bodies.iter().any(|body| body.id == target)
+                    || team.machines.iter().any(|machine| machine.id == target)
+            })
+        {
+            workspace.notifications.push(Notification {
+                target: target.into(),
+                payload,
+                time: Utc::now().to_rfc3339(),
+            });
+            self.save_workspace(&workspace)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::ui) fn record_osc7577_reply(
         &self,
         id: &str,
         message: String,
     ) -> Result<Option<Value>> {
         let mut workspace = self.load_workspace()?;
-        let Some(target) = workspace.body_mut(id) else {
+        let chat = if id == SECRETARY_ID {
+            &mut workspace.secretary.chat
+        } else if let Some(body) = workspace.body_mut(id) {
+            &mut body.chat
+        } else {
             return Ok(None);
         };
         let mut reply = Message::new(false, display_text(message));
         reply.id = Some(new_id("chat"));
-        let entry = added(&mut target.chat, reply)?;
+        let entry = added(chat, reply)?;
         self.save_workspace(&workspace)?;
         Ok(Some(entry))
     }
 
     pub(in crate::ui) fn pty_target_plan(&self, target: &str) -> Result<PtyTargetPlan> {
         let workspace = self.load_workspace()?;
+        if target == SECRETARY_ID {
+            return self.provider_pty_plan(
+                &workspace,
+                target,
+                target,
+                &ProfileId::parse(&workspace.secretary.persona_id)?,
+                1,
+                BTreeMap::new(),
+            );
+        }
         for team in &workspace.teams {
             if let Some(body) = team.bodies.iter().find(|item| item.id == target) {
                 return match body.status {
@@ -377,14 +512,14 @@ impl Settings {
                     | BodyStatus::Ask => {
                         let mut env = BTreeMap::new();
                         env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
-                        env.insert("GYUMU_BODY_ID".into(), body.id.clone());
-                        env.insert("GYUMU_PERSONA_ID".into(), body.persona_id.as_str().into());
-                        env.insert("GYUMU_GENERATION".into(), body.generation.to_string());
-                        Ok(PtyTargetPlan::Active(PtyLaunchSpec {
-                            workdir: self.project.clone(),
-                            command: None,
+                        self.provider_pty_plan(
+                            &workspace,
+                            &body.id,
+                            &team.id,
+                            &body.persona_id,
+                            body.generation,
                             env,
-                        }))
+                        )
                     }
                 };
             }
@@ -398,7 +533,7 @@ impl Settings {
                         env.insert("GYUMU_MACHINE_ID".into(), machine.id.clone());
                         Ok(PtyTargetPlan::Active(PtyLaunchSpec {
                             workdir: self.project.clone(),
-                            command: machine.fields.command.clone(),
+                            command: PtyCommand::Shell(machine.fields.command.clone()),
                             env,
                         }))
                     }
@@ -411,6 +546,7 @@ impl Settings {
     pub(in crate::ui) fn live_pty_targets(&self) -> Result<HashSet<String>> {
         let workspace = self.load_workspace()?;
         let mut live = HashSet::new();
+        live.insert(SECRETARY_ID.to_owned());
         for team in &workspace.teams {
             for body in &team.bodies {
                 if !body.status.stopped() {
@@ -459,13 +595,58 @@ impl Settings {
                     "personas": self.persona_summaries(true, &observed)?,
                     "secretary": workspace.secretary_view(),
                     "unread_notifications": workspace.unread(),
+                    "notification_details": workspace.notifications,
                 })
             }
             ("GET", "/api/secretary") => workspace.secretary_view(),
+            ("PUT", "/api/secretary") => {
+                check_editable(&body)?;
+                let edit: SecretaryEdit = serde_json::from_value(body)?;
+                let id = ProfileId::parse(&edit.persona_id)?;
+                self.profiles()?.load(&id)?;
+                let changed = workspace.secretary.persona_id != id.as_str();
+                if changed {
+                    workspace.secretary.persona_id = id.to_string();
+                    self.save_workspace(&workspace)?;
+                }
+                let mut view = workspace.secretary_view();
+                view["persona_changed"] = json!(changed);
+                view
+            }
+            ("POST", "/api/workspace/notifications/read") => {
+                check_editable(&body)?;
+                let target = body["target"].as_str().ok_or_else(invalid)?;
+                workspace.notifications.retain(|item| item.target != target);
+                if let Some(machine) = workspace
+                    .teams
+                    .iter_mut()
+                    .flat_map(|team| &mut team.machines)
+                    .find(|machine| machine.id == target)
+                {
+                    machine.fields.unread = Some(0);
+                }
+                self.save_workspace(&workspace)?;
+                json!({})
+            }
             _ => {
                 check_editable(&body)?;
                 let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
                 let changed = workspace.change(self, method, &parts, body)?;
+                if method == "DELETE" && path.starts_with("/api/teams/") {
+                    let targets: HashSet<_> = workspace
+                        .teams
+                        .iter()
+                        .flat_map(|team| {
+                            team.bodies
+                                .iter()
+                                .map(|body| body.id.as_str())
+                                .chain(team.machines.iter().map(|machine| machine.id.as_str()))
+                        })
+                        .collect();
+                    workspace.notifications.retain(|item| {
+                        item.target == SECRETARY_ID || targets.contains(item.target.as_str())
+                    });
+                }
                 self.save_workspace(&workspace)?;
                 changed
             }
@@ -483,7 +664,10 @@ impl Workspace {
             .find(|body| body.id == id)
     }
 
-    pub(super) fn compose(&self, profile: &Profile) -> String {
+    pub(super) fn equipment(
+        &self,
+        profile: &Profile,
+    ) -> (Vec<PersonaEquipment<'_>>, Vec<PersonaEquipment<'_>>) {
         fn equipped<'a>(
             ids: &[String],
             entries: &'a [LibraryItem],
@@ -507,15 +691,19 @@ impl Workspace {
                 })
                 .collect()
         }
-        compose_persona_markdown(
-            profile,
-            &equipped(
+        (
+            equipped(
                 &profile.config.equipped_skill_ids,
                 &self.library.skills,
                 false,
             ),
-            &equipped(&profile.config.equipped_tool_ids, &self.library.tools, true),
+            equipped(&profile.config.equipped_tool_ids, &self.library.tools, true),
         )
+    }
+
+    pub(super) fn compose(&self, profile: &Profile) -> String {
+        let (skills, tools) = self.equipment(profile);
+        compose_persona_markdown(profile, &skills, &tools)
     }
 
     fn change(
@@ -593,7 +781,6 @@ impl Workspace {
                 self.teams[index].change(method, route, body)
             }
             (_, ["library", kind, rest @ ..]) => self.library.change(method, kind, rest, body),
-            ("POST", ["secretary", "chat"]) => self.secretary_chat(body),
             _ => Err(not_found()),
         }
     }
@@ -619,6 +806,14 @@ impl Workspace {
     }
 
     fn secretary_view(&self) -> Value {
+        json!({
+            "persona_id": self.secretary.persona_id,
+            "notes": self.secretary.notes,
+            "chat": self.secretary.chat,
+        })
+    }
+
+    fn status_view(&self) -> Value {
         let stalled: Vec<_> = self
             .teams
             .iter()
@@ -631,56 +826,54 @@ impl Workspace {
             })
         }).collect();
         json!({
-            "notes": self.secretary.notes, "chat": self.secretary.chat,
+            "teams": self.teams.iter().map(|team| json!({
+                "id": team.id, "name": team.name, "running": team.running(),
+                "bodies": team.bodies.iter().map(|body| json!({
+                    "id": body.id, "name": body.name, "status": body.status,
+                    "persona_id": body.persona_id,
+                    "subagent_running": body.subagent_running, "inline_shell_running": body.inline_shell_running,
+                })).collect::<Vec<_>>(),
+                "machines": team.machines.iter().map(|machine| json!({
+                    "id": machine.id, "name": machine.fields.name, "status": machine.fields.status,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
             "stalled_teams": stalled, "blocked_bodies": blocked,
-            "unread_notifications": self.unread(),
+            "unread_notifications": self.unread().saturating_add(self.notifications.len() as u64),
+            "unread_notification_list": self.unread_notification_list(),
+            "notification_details": self.notifications,
         })
     }
 
-    fn secretary_chat(&mut self, body: Value) -> Result<Value> {
-        let request: SecretaryRequest = serde_json::from_value(body)?;
-        let message = nonempty(request.message)?;
-        let reply = match request.query {
-            Some(SecretaryQuery::Blocked) => {
-                let names: Vec<_> = self
-                    .teams
-                    .iter()
-                    .flat_map(|team| {
-                        team.bodies
-                            .iter()
-                            .filter(|body| body.status == BodyStatus::Blocked)
-                            .map(|body| format!("{} / {}", team.name, body.name))
-                    })
-                    .collect();
-                if names.is_empty() {
-                    "保留中のボディはいません。".into()
-                } else {
-                    format!("保留中のボディ\n{}", names.join("\n"))
+    fn unread_notification_list(&self) -> Vec<Value> {
+        let mut counts = BTreeMap::new();
+        for notification in &self.notifications {
+            *counts.entry(notification.target.as_str()).or_insert(0u64) += 1;
+        }
+        let mut list = Vec::new();
+        for team in &self.teams {
+            let targets = team
+                .bodies
+                .iter()
+                .map(|body| (body.id.as_str(), body.name.as_str(), 0))
+                .chain(team.machines.iter().map(|machine| {
+                    (
+                        machine.id.as_str(),
+                        machine.fields.name.as_deref().unwrap_or(&machine.id),
+                        machine.fields.unread.unwrap_or_default(),
+                    )
+                }));
+            for (target, name, saved_count) in targets {
+                let unread =
+                    saved_count.saturating_add(counts.get(target).copied().unwrap_or_default());
+                if unread > 0 {
+                    list.push(json!({"target": target, "team_id": team.id, "name": name, "unread": unread}));
                 }
             }
-            Some(SecretaryQuery::Stalled) => {
-                let names: Vec<_> = self
-                    .teams
-                    .iter()
-                    .filter(|team| !team.running())
-                    .map(|team| team.name.as_str())
-                    .collect();
-                if names.is_empty() {
-                    "全チームに稼働中のボディか機械があります。".into()
-                } else {
-                    format!("稼働中のボディ・機械がないチーム\n{}", names.join("\n"))
-                }
-            }
-            None => format!(
-                "チーム {} 件、未読通知 {} 件。",
-                self.teams.len(),
-                self.unread()
-            ),
-        };
-        self.secretary
-            .chat
-            .extend([Message::new(true, message), Message::new(false, reply)]);
-        Ok(self.secretary_view())
+        }
+        if let Some(unread) = counts.get(SECRETARY_ID) {
+            list.push(json!({"target": SECRETARY_ID, "name": "秘書LLM", "unread": unread}));
+        }
+        list
     }
 }
 
@@ -968,45 +1161,8 @@ fn remove<T>(items: &mut Vec<T>, id: &str, key: impl Fn(&T) -> &str) -> Result<V
     Ok(json!({}))
 }
 
-const SEED: &str = r##"{
-  "teams": [{
-    "id": "team-default", "name": "サンプルチーム",
-    "bodies": [{
-      "id": "body-default", "persona_id": "default", "name": "サンプルボディ-A",
-      "status": "todo", "generation": 1, "chat": []
-    }],
-    "machines": [{
-      "id": "machine-default", "name": "テスト機", "status": "stopped",
-      "permissions": {"default": "read"}, "unread": 0, "command": "cargo test"
-    }],
-    "artifacts": [{
-      "id": "artifact-default", "kind": "diff", "title": "PTY自動切断とレイアウト調整の差分例", "path": "src/ui/pty_hub.rs",
-      "content": "@@ -184,7 +184,11 @@ impl PtyBridge for PortablePtyHub {\n     fn detach(&self, client: Uuid, target: &str) {\n-        let mut sessions = self.sessions.lock().unwrap();\n-        sessions.remove(target);\n+        let sessions = self.sessions.lock().unwrap();\n+        if let Some(session) = sessions.get(target) {\n+            session.subscribers.lock().unwrap().remove(&client);\n+        }\n     }\n \n@@ -212,6 +216,10 @@ impl PtyBridge for PortablePtyHub {\n     fn reconcile_live(&self, live_ids: &HashSet<String>) {\n         let mut sessions = self.sessions.lock().unwrap();\n-        // TODO: stop blocked sessions\n+        for id in sessions.keys().filter(|k| !live_ids.contains(*k)).cloned().collect::<Vec<_>>() {\n+            if let Some(mut session) = sessions.remove(&id) {\n+                session.terminate();\n+            }\n+        }\n     }", "body_id": "body-default",
-      "comments": [
-        {"id": "comment-default-1", "line": 3, "end_line": 8, "author": "LLM 解説", "text": "画面を離れたときの detach では購読者だけを外し、裏側のプロセス自体は止めないように変更しました。"},
-        {"id": "comment-default-2", "line": 12, "end_line": 18, "author": "LLM 解説", "text": "TTJステータスが保留・完了・中止になった対象だけバックエンドセッションを確実に終了してリソースを解放します。"}
-      ]
-    }],
-    "briefings": [{
-      "id": "briefing-default", "body_id": "body-default", "title": "変更の確認方法",
-      "visuals": [{"title": "確認の流れ", "nodes": [["差分", "変更を確認"], ["テスト", "動作を確認"]]}],
-      "notes": [], "options": [["差分を読む", "先に変更内容を確認する"], ["テストを確認する", "先に実行結果を確認する"]],
-      "selected": null
-    }]
-  }],
-  "library": {
-    "skills": [{
-      "id": "skill-review", "name": "差分点検", "when_to_use": "修正後に変更範囲を確認するとき。",
-      "body": "差分を読み、依頼と一致するか確認する。"
-    }],
-    "tools": [{
-      "id": "tool-git-diff", "name": "Git Diff", "when_to_use": "作業ツリーの差分を確認するとき。",
-      "command": "git diff"
-    }],
-    "machines": [{
-      "id": "machine-template-test", "name": "テスト機", "when_to_use": "Rust のテストを実行するとき。",
-      "command": "cargo test"
-    }]
-  },
-  "secretary": {"notes": ["チームの稼働状況と保留中のボディをここで確認できます。"], "chat": []}
-}"##;
+const SEED: &str = r#"{
+  "teams": [],
+  "library": {"skills": [], "tools": [], "machines": []},
+  "secretary": {"persona_id": "secretary", "notes": [], "chat": []}
+}"#;

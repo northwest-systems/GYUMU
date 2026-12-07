@@ -1,10 +1,99 @@
 use std::collections::HashMap;
 
+use super::workspace::Workspace;
 use super::*;
-use crate::provider::preview_cli_command;
+use crate::context::{ContextBuildRequest, ContextBuilder};
+use crate::context_manager::{MemoryProvider, ProfileMemorySummaryProvider, SlotBundle, SlotItem};
+use crate::core::ids::{IndividualId, WorkScopeId};
+use crate::provider::{build_adapter, preview_cli_command};
 use crate::runtime::SessionStatusRow;
+use crate::ui::pty_hub::{PtyCommand, PtyLaunchSpec, PtyTargetPlan, strip_windows_verbatim};
 
 impl Settings {
+    pub(super) fn provider_pty_plan(
+        &self,
+        workspace: &Workspace,
+        target: &str,
+        scope: &str,
+        persona: &ProfileId,
+        generation: u32,
+        mut env: std::collections::BTreeMap<String, String>,
+    ) -> Result<PtyTargetPlan> {
+        let profile = self.profiles()?.load(persona)?;
+        let individual_id = IndividualId::parse(target)?;
+        let work_scope = WorkScopeId::parse(scope)?;
+        let workdir = strip_windows_verbatim(&self.project)
+            .to_string_lossy()
+            .into_owned();
+        let data_dir = strip_windows_verbatim(&self.data);
+        let context_dir = checked(
+            &data_dir,
+            Path::new("ui-pty")
+                .join(target)
+                .join(generation.to_string()),
+        )?;
+        let slots = SlotBundle {
+            soul: SlotItem {
+                reference: format!("profile:{persona}/SOUL.md"),
+                content: profile.soul.clone(),
+            },
+            memory: ProfileMemorySummaryProvider.select_for_context(
+                &profile,
+                &[],
+                profile.config.slots.active_memory_records,
+            )?,
+            context: None,
+        };
+        let (skills, tools) = workspace.equipment(&profile);
+        let context = ContextBuilder::build_with_equipment(
+            ContextBuildRequest {
+                individual_id: &individual_id,
+                generation,
+                work_scope: &work_scope,
+                profile: &profile,
+                slots: &slots,
+                extra_context_refs: &[],
+                initial_prompt: None,
+                workdir: &workdir,
+                generation_dir: &context_dir,
+            },
+            &skills,
+            &tools,
+        )?;
+        env.extend([
+            ("GYUMU_PROJECT_ROOT".into(), workdir.clone()),
+            (
+                "GYUMU_DATA_DIR".into(),
+                data_dir.to_string_lossy().into_owned(),
+            ),
+            ("GYUMU_BODY_ID".into(), target.into()),
+            ("GYUMU_INDIVIDUAL_ID".into(), target.into()),
+            ("GYUMU_PERSONA_ID".into(), persona.to_string()),
+            ("GYUMU_PROFILE".into(), persona.to_string()),
+            ("GYUMU_GENERATION".into(), generation.to_string()),
+        ]);
+        if let Some(bin_dir) = std::env::current_exe()?.parent() {
+            let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::env::join_paths(
+                std::iter::once(bin_dir.to_path_buf())
+                    .chain(std::env::split_paths(&inherited_path)),
+            )
+            .map_err(|error| GyumuError::InvalidArgument(error.to_string()))?;
+            env.insert("PATH".into(), path.to_string_lossy().into_owned());
+        }
+        let launch = build_adapter(profile.default_provider()?)?
+            .prepare(&context, &workdir, env)?
+            .spec;
+        Ok(PtyTargetPlan::Active(PtyLaunchSpec {
+            workdir: launch.workdir.into(),
+            command: PtyCommand::Program {
+                program: launch.program,
+                args: launch.args,
+            },
+            env: launch.env,
+        }))
+    }
+
     pub(super) fn personas(&self, method: &str, body: Value) -> Result<Value> {
         match method {
             "GET" => self.persona_summaries(false, &self.observed_bodies().unwrap_or_default()),
