@@ -1,6 +1,7 @@
 mod bodies;
 mod personas;
 mod workspace;
+pub(super) use workspace::SessionStatus;
 pub(crate) use workspace::workspace_status;
 
 use std::fs::{self, OpenOptions};

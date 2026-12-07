@@ -17,7 +17,7 @@ use crate::core::error::{GyumuError, Result};
 use crate::terminal::osc7501::OscBypassExtractor;
 
 use super::BASE64;
-use super::settings::Settings;
+use super::settings::{SessionStatus, Settings, display_text};
 use super::ws::WsHub;
 
 const RING_LIMIT: usize = 64 * 1024;
@@ -54,6 +54,8 @@ const CHAT_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const CHAT_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 const CHAT_SUBMIT_DELAY: Duration = Duration::from_millis(100);
 const PTY_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const OSC_7501_CAPABILITIES: &str =
+    "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth";
 
 struct PtyInput {
     data: String,
@@ -194,7 +196,24 @@ impl PortablePtyHub {
             }
         };
         let session = self.spawn_session(target, spec)?;
-        retired.extend(sessions.insert(target.to_owned(), session));
+        if let Some(previous) = sessions.insert(target.to_owned(), session) {
+            previous.stop();
+            retired.push(previous);
+        }
+        if target == crate::profile::SECRETARY_ID {
+            match settings.secretary_pty_started() {
+                Ok(true) => {
+                    if let Some(hub) = self.hub.lock().unwrap().upgrade() {
+                        hub.broadcast(json!({
+                            "type": "status.changed", "target": target,
+                            "status": SessionStatus::Idle, "source": "start",
+                        }));
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => tracing::warn!("Could not store secretary PTY startup status"),
+            }
+        }
         Ok(())
     }
 
@@ -276,12 +295,19 @@ impl PortablePtyHub {
         let startup_deadline = Instant::now() + CHAT_STARTUP_TIMEOUT;
         let accept_events = Arc::new(AtomicBool::new(true));
         let (writer, input) = mpsc::sync_channel::<PtyInput>(INPUT_QUEUE);
+        // Replies share the writer but have their own queue so full user input cannot drop a reply.
+        let (reply, replies) = mpsc::channel::<String>();
         let (stop, stopped) = mpsc::channel();
 
         let writer_alive = Arc::clone(&alive);
         let writer_ready = Arc::clone(&ready);
         let writer_thread = thread::spawn(move || {
             while writer_alive.load(Ordering::Acquire) {
+                while let Ok(reply) = replies.try_recv() {
+                    #[cfg(windows)]
+                    let reply = conpty_literal_input(&reply);
+                    write_pty(&mut pty_writer, reply.as_bytes(), &writer_alive, None);
+                }
                 let input = match input.recv_timeout(PTY_POLL_INTERVAL) {
                     Ok(input) => input,
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -309,6 +335,7 @@ impl PortablePtyHub {
         let hub = self.hub.lock().unwrap().clone();
         let reader_hub = hub.clone();
         let settings = Arc::clone(&self.settings);
+        let reader_settings = Arc::clone(&settings);
         let reader_accept_events = Arc::clone(&accept_events);
         let reader_thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -319,12 +346,13 @@ impl PortablePtyHub {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(count) => {
-                        let (text, sequences) = terminal.feed(&buf[..count]);
+                        let (text, mut sequences) = terminal.feed(&buf[..count]);
                         // ConPTY may emit VT initialization before the program emits text or OSC.
                         // Mark readiness before recording OSC, which can need the Settings lock.
                         if terminal.has_text || !sequences.is_empty() {
                             ready.store(true, Ordering::Release);
                         }
+                        sequences.retain(|seq| !queue_osc7501_reply(&reply, seq));
                         for seq in sequences {
                             let Some((protocol, payload)) = osc_bypass_payload(&seq) else {
                                 continue;
@@ -344,7 +372,7 @@ impl PortablePtyHub {
                                             }
                                         }
                                         let entry = {
-                                            let settings = settings.lock().unwrap();
+                                            let settings = reader_settings.lock().unwrap();
                                             if !reader_accept_events.load(Ordering::Acquire) {
                                                 continue;
                                             }
@@ -359,25 +387,31 @@ impl PortablePtyHub {
                                         }
                                     }
                                 } else {
-                                    let payload = super::settings::display_text(payload.to_owned());
-                                    {
-                                        let settings = settings.lock().unwrap();
-                                        if !reader_accept_events.load(Ordering::Acquire) {
-                                            continue;
-                                        }
-                                        if settings
-                                            .record_osc7501_notification(
-                                                &reader_target,
-                                                payload.clone(),
-                                            )
-                                            .is_err()
-                                        {
-                                            tracing::warn!("Could not store OSC 7501 notification");
-                                        }
+                                    if payload.starts_with("?:") {
+                                        continue;
+                                    }
+                                    let (status, detail) = parse_osc7501(payload);
+                                    let payload = display_text(payload.to_owned());
+                                    let settings = reader_settings.lock().unwrap();
+                                    if !reader_accept_events.load(Ordering::Acquire) {
+                                        continue;
+                                    }
+                                    match settings.record_osc7501(
+                                        &reader_target,
+                                        payload.clone(),
+                                        status,
+                                        detail.clone(),
+                                    ) {
+                                        Ok(true) => hub.broadcast(json!({
+                                            "type": "status.changed", "target": reader_target,
+                                            "status": status, "source": "osc7501",
+                                        })),
+                                        Ok(false) => {}
+                                        Err(_) => tracing::warn!("Could not store OSC 7501 state"),
                                     }
                                     hub.broadcast(json!({
                                         "type": "osc", "target": reader_target, "protocol": protocol,
-                                        "payload": payload,
+                                        "payload": payload, "detail": detail,
                                     }));
                                 }
                             }
@@ -408,6 +442,7 @@ impl PortablePtyHub {
         let worker_master = Arc::clone(&master);
         let worker_alive = Arc::clone(&alive);
         let worker_output = Arc::clone(&output);
+        let accept_worker_events = Arc::clone(&accept_events);
         let target = target.to_owned();
         let worker = thread::spawn(move || {
             loop {
@@ -426,6 +461,23 @@ impl PortablePtyHub {
             drop(master);
             let _ = writer_thread.join();
             let _ = reader_thread.join();
+            {
+                let settings = settings.lock().unwrap();
+                if accept_worker_events.load(Ordering::Acquire) {
+                    match settings.pty_exited(&target) {
+                        Ok(true) => {
+                            if let Some(hub) = hub.upgrade() {
+                                hub.broadcast(json!({
+                                    "type": "status.changed", "target": target,
+                                    "status": SessionStatus::Stopped, "source": "exit",
+                                }));
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(_) => tracing::warn!("Could not store PTY exit status"),
+                    }
+                }
+            }
             let mut output = worker_output.lock().unwrap();
             output.exited = true;
             if let Some(hub) = hub.upgrade() {
@@ -763,6 +815,67 @@ fn osc_bypass_payload(seq: &str) -> Option<(&'static str, &str)> {
     }
 }
 
+fn queue_osc7501_reply(writer: &mpsc::Sender<String>, seq: &str) -> bool {
+    if osc_bypass_payload(seq) != Some(("osc7501", "?")) {
+        return false;
+    }
+    let terminator = if seq.ends_with('\x07') {
+        "\x07"
+    } else {
+        "\x1b\\"
+    };
+    let _ = writer.send(format!("{OSC_7501_CAPABILITIES}{terminator}"));
+    true
+}
+
+#[cfg(windows)]
+fn conpty_literal_input(reply: &str) -> String {
+    use std::fmt::Write as _;
+
+    // Inbox ConPTY can consume OSC input. Its Win32 key protocol carries the
+    // reply characters through to the child's input without parsing them as OSC.
+    let mut input = String::new();
+    for byte in reply.bytes() {
+        let _ = write!(input, "\x1b[0;0;{byte};1;0;1_");
+    }
+    input
+}
+
+fn parse_osc7501(payload: &str) -> (Option<SessionStatus>, Option<String>) {
+    let mut state = "";
+    let mut kind = None;
+    let mut message = None;
+    for (key, value) in payload.split(':').filter_map(|field| field.split_once('=')) {
+        match key {
+            "state" => state = value,
+            "kind" => kind = Some(value),
+            "msg" => message = Some(value),
+            _ => {}
+        }
+    }
+    let status = match state {
+        "working" => SessionStatus::Working,
+        "idle" | "done" | "clear" => SessionStatus::Idle,
+        "blocked" => SessionStatus::Ask,
+        "error" => SessionStatus::Stopped,
+        _ => return (None, None),
+    };
+    let detail = if matches!(status, SessionStatus::Ask | SessionStatus::Stopped) {
+        let message =
+            message.map(|text| decode_base64_utf8(text).unwrap_or_else(|| text.to_owned()));
+        let detail = match (kind, message) {
+            (Some(kind), Some(message)) => format!("{kind}: {message}"),
+            (Some(kind), None) => kind.to_owned(),
+            (None, Some(message)) => message,
+            (None, None) => format!("state={state}"),
+        };
+        Some(display_text(detail))
+    } else {
+        None
+    };
+    (Some(status), detail)
+}
+
 fn decode_osc7577_chat_message(payload: &str) -> Option<String> {
     let payload = payload.trim();
     let message = if let Some(encoded) = payload
@@ -1042,7 +1155,11 @@ fn extract_osc(sequence: &str, prefix: usize, suffix: usize) -> Option<String> {
     } else {
         normalized.push_str("\x1b]");
         normalized.push_str(&sequence[prefix..sequence.len() - suffix]);
-        normalized.push('\x07');
+        normalized.push_str(if sequence.ends_with('\x07') {
+            "\x07"
+        } else {
+            "\x1b\\"
+        });
         &normalized
     };
     OscBypassExtractor::new()
@@ -1171,6 +1288,68 @@ impl SecretMask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queues_exact_osc7501_capabilities_with_matching_terminators() {
+        for (query, expected) in [
+            (
+                b"\x1b]7501;?\x1b\\".as_slice(),
+                "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\",
+            ),
+            (
+                b"\x1b]7501;?\x07",
+                "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x07",
+            ),
+            (
+                b"\x9d7501;?\x9c",
+                "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\",
+            ),
+        ] {
+            for split in 0..=query.len() {
+                let mut terminal = TerminalOutput::new(None);
+                let (left, mut sequences) = terminal.feed(&query[..split]);
+                let (right, trailing) = terminal.feed(&query[split..]);
+                assert_eq!(left + &right + &terminal.finish(), "");
+                sequences.extend(trailing);
+                let (sender, receiver) = mpsc::channel();
+                assert_eq!(sequences.len(), 1);
+                assert!(queue_osc7501_reply(&sender, &sequences[0]));
+                let mut stdin = Vec::new();
+                write_pty(
+                    &mut stdin,
+                    receiver.try_recv().unwrap().as_bytes(),
+                    &AtomicBool::new(true),
+                    None,
+                );
+                assert_eq!(stdin, expected.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn parses_osc7501_states_and_decodes_blocked_details() {
+        for (payload, status, detail) in [
+            ("state=working:app=codex", SessionStatus::Working, None),
+            ("state=idle:app=codex", SessionStatus::Idle, None),
+            ("state=done", SessionStatus::Idle, None),
+            ("state=clear", SessionStatus::Idle, None),
+            (
+                "state=blocked:kind=permission:msg=56K66KqN",
+                SessionStatus::Ask,
+                Some("permission: 確認"),
+            ),
+            (
+                "state=blocked:kind=auth:msg=Sign in!",
+                SessionStatus::Ask,
+                Some("auth: Sign in!"),
+            ),
+            ("state=error", SessionStatus::Stopped, Some("state=error")),
+        ] {
+            let (actual, actual_detail) = parse_osc7501(payload);
+            assert!(actual == Some(status), "{payload}");
+            assert_eq!(actual_detail.as_deref(), detail, "{payload}");
+        }
+    }
 
     #[test]
     fn chat_flushes_body_then_submits_carriage_return_separately() {

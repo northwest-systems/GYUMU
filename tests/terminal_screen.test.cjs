@@ -14,6 +14,31 @@ const cell = (terminal, x, y = 0) => terminal.buffer.lines[y].cells[x];
 
 test("embedded JavaScript parses under the page's nonce", () => {
   assert.doesNotThrow(() => new Script(script, { filename: "src/ui/index.html" }));
+  assert.match(page, /<style nonce="GYUMU_NONCE">/);
+  assert.doesNotMatch(page, /<[a-z][^>]*\sstyle\s*=\s*["']/i);
+});
+
+test("workspace statuses share four sprite states and preserve legacy running", () => {
+  const declarations = ["slimeStateFiles", "disconnectStatuses"].map(name =>
+    script.match(new RegExp("const " + name + " = .*;"))[0]).join("\n");
+  const mapping = script.slice(script.indexOf("function bodyIconState"), script.indexOf("function bodyIcon("));
+  const { bodyIconState, slimeStateFiles } = runInNewContext(
+    declarations + mapping + "({ bodyIconState, slimeStateFiles });");
+  assert.deepEqual({ ...slimeStateFiles }, { IDLE: "idle", ASK: "ask", STOP: "stop", WORKING: "running" });
+  for (const [expected, statuses] of [
+    ["IDLE", ["idle", "waiting", "done", "todo"]],
+    ["ASK", ["ask", "blocked"]],
+    ["STOP", ["stop", "stopped", "error", "cancelled", "completed", "exited"]],
+    ["WORKING", ["working", "running"]]
+  ]) {
+    for (const status of statuses) assert.equal(bodyIconState({ status }), expected, status);
+  }
+  assert.equal(bodyIconState({ status: "idle", briefings: [{ answer: null }] }), "ASK");
+  assert.equal(bodyIconState({ status: "idle", briefings: [{ answer: 0 }] }), "IDLE");
+  assert.equal(bodyIconState({ status: "ask", subagentRunning: true }), "WORKING");
+  assert.equal(bodyIconState({ status: "idle", inlineShellRunning: true }), "WORKING");
+  assert.equal(bodyIconState({ status: "error", subagentRunning: true }), "STOP");
+  assert.equal(bodyIconState({ status: "blocked", disconnected: true, inlineShellRunning: true }), "STOP");
 });
 
 test("cursor addressing, relative movement, save and overwrite", () => {
