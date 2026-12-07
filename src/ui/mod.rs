@@ -22,7 +22,7 @@ use ws::WsHub;
 pub(crate) use settings::workspace_status;
 
 const GYUMU_VERSION: &str = env!("CARGO_PKG_VERSION");
-const UI_VERSION: &str = "0.1.1";
+const UI_VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX: &str = include_str!("index.html");
 
 fn embedded_icon_gif(path: &str) -> Option<&'static [u8]> {
@@ -418,6 +418,12 @@ fn handle(
     }
     if matches!(method, "GET" | "DELETE") && length != 0 {
         return Err(bad());
+    }
+    if method == "GET" && path == "/api/update/check" {
+        let failure = || Response::error("502 Bad Gateway", "GYUMU could not check for updates.");
+        let result = crate::update::check_for_update(None, None).map_err(|_| failure())?;
+        let value = serde_json::to_value(result).map_err(|_| failure())?;
+        return Ok(Some(Response::json("200 OK", value)));
     }
     if path == "/ws" {
         if method != "GET"

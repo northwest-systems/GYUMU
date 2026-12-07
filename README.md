@@ -55,6 +55,18 @@ gyumu split --spec split.json --json
 gyumu slots context collect --scope <work_scope> --json
 ```
 
+## Self-Update
+
+プロジェクトの初期化前でも、GitHub Releases から GYUMU を更新できます。
+Windows / Linux の x86_64 版に対応し、OS の `curl` と `tar` を使用します。
+更新時はリリースの `SHA256SUMS.txt` でアーカイブを検証します。
+
+```bash
+gyumu update --check          # 最新リリースを確認
+gyumu update                  # 最新版をインストール
+gyumu update --version <tag>  # リリースを指定（例 v0.1.2）
+```
+
 ## バックエンド設定
 
 `.gyumu/project.toml` とユーザーデータディレクトリの `config.toml` では `[context_manager]` を使います。プロジェクト側で指定した項目が優先されます。旧 `[work]` 形式も読み込めます。
