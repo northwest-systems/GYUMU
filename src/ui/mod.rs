@@ -1,3 +1,5 @@
+mod files;
+mod lsp;
 mod pty_hub;
 mod pty_tmux;
 mod server_info;
@@ -6,6 +8,7 @@ pub(crate) use pty_hub::osc7501_capabilities;
 pub(crate) use pty_tmux::send_osc_reply;
 mod settings;
 mod shutdown;
+mod usage;
 mod ws;
 
 use std::fs::{self, OpenOptions};
@@ -63,6 +66,7 @@ const LOGIN: &str = r#"<!doctype html><html lang="ja"><meta charset="utf-8">
 <button>接続</button></form></html>"#;
 const HEADER_LIMIT: usize = 16 * 1024;
 const BODY_LIMIT: usize = 1024 * 1024;
+const WORKBENCH_BODY_LIMIT: usize = files::TEXT_LIMIT * 6 + HEADER_LIMIT;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -125,6 +129,7 @@ pub(crate) fn serve(
     let settings = Arc::new(Mutex::new(settings));
     let pty_hub = Arc::new(pty_hub::PortablePtyHub::new(Arc::clone(&settings)));
     let hub = Arc::new(WsHub::new(pty_hub.clone()));
+    let lsp = lsp::LspHub::default();
     pty_hub.bind_hub(Arc::downgrade(&hub));
     let mut token = [0u8; 32];
     getrandom::fill(&mut token).map_err(|error| io::Error::other(error.to_string()))?;
@@ -158,6 +163,7 @@ pub(crate) fn serve(
                         pty_hub.as_ref(),
                     );
                     let descriptor = &descriptor;
+                    let lsp = &lsp;
                     scope.spawn(move || {
                         if stream.set_nonblocking(false).is_ok()
                             && stream.set_write_timeout(Some(READ_TIMEOUT)).is_ok()
@@ -170,6 +176,7 @@ pub(crate) fn serve(
                                 settings,
                                 hub,
                                 pty_hub,
+                                lsp,
                                 descriptor,
                                 ephemeral,
                             ) {
@@ -195,6 +202,7 @@ pub(crate) fn serve(
         result
     });
     pty_hub.shutdown_all();
+    lsp.shutdown_all();
     result
 }
 
@@ -330,6 +338,7 @@ struct Response {
     content_type: &'static str,
     body: Vec<u8>,
     nonce: Option<String>,
+    preview_policy: Option<String>,
     headers: String,
     allow_form: bool,
 }
@@ -341,6 +350,7 @@ impl Response {
             content_type: "application/json",
             body: value.to_string().into_bytes(),
             nonce: None,
+            preview_policy: None,
             headers: String::new(),
             allow_form: false,
         }
@@ -352,6 +362,7 @@ impl Response {
             content_type: "text/html; charset=utf-8",
             body: body.into_bytes(),
             nonce,
+            preview_policy: None,
             headers: String::new(),
             allow_form: false,
         }
@@ -363,6 +374,7 @@ impl Response {
             content_type: "image/gif",
             body: body.to_vec(),
             nonce: None,
+            preview_policy: None,
             headers: String::new(),
             allow_form: false,
         }
@@ -373,20 +385,34 @@ impl Response {
     }
 
     fn write(self, stream: &mut TcpStream) -> io::Result<()> {
+        let main_page = self.nonce.is_some();
         let inline = self
             .nonce
             .map_or_else(|| "'none'".to_owned(), |nonce| format!("'nonce-{nonce}'"));
         let form = if self.allow_form { "'self'" } else { "'none'" };
+        let frame = if main_page {
+            "; frame-src 'self' http://127.0.0.1:* http://localhost:*"
+        } else {
+            ""
+        };
+        let resource_policy = if self.preview_policy.is_some() {
+            "cross-origin"
+        } else {
+            "same-origin"
+        };
+        let policy = self.preview_policy.unwrap_or(format!(
+            "default-src 'none'; script-src {inline}; style-src {inline}; img-src 'self' data: blob:; connect-src 'self' ws://{}; base-uri 'none'; frame-ancestors 'none'; form-action {form}{frame}",
+            stream.local_addr()?,
+        ));
         write!(
             stream,
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
-             Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
-             Content-Security-Policy: default-src 'none'; script-src {inline}; style-src {inline}; img-src 'self' data: blob:; connect-src 'self' ws://{}; base-uri 'none'; frame-ancestors 'none'; form-action {form}\r\n{}\r\n",
+             Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: {resource_policy}\r\n\
+             Content-Security-Policy: {policy}\r\n{}\r\n",
             self.status,
             self.content_type,
             self.body.len(),
-            stream.local_addr()?,
             self.headers,
         )?;
         stream.write_all(&self.body)
@@ -401,6 +427,7 @@ fn handle(
     settings: &Mutex<Settings>,
     hub: &WsHub,
     pty_hub: &pty_hub::PortablePtyHub,
+    lsp: &lsp::LspHub,
     descriptor: &ServerDescriptor,
     ephemeral: bool,
 ) -> std::result::Result<Option<Response>, Response> {
@@ -491,8 +518,9 @@ fn handle(
         .split_once('?')
         .map_or((path, None), |(path, query)| (path, Some(query)));
     let changes = matches!(method, "POST" | "PUT" | "DELETE");
+    let preview_get = method == "GET" && path.starts_with("/api/preview/");
     if !host.is_some_and(|host| host == authority || authority.strip_suffix(":80") == Some(host))
-        || request_origin.is_some_and(|value| value != origin)
+        || request_origin.is_some_and(|value| value != origin && !(preview_get && value == "null"))
         || ((changes || path == "/ws") && request_origin.is_none())
     {
         return Err(forbidden());
@@ -519,7 +547,14 @@ fn handle(
                     .is_some_and(matches_token)
             })
         });
-    if (path.starts_with("/api/") || path == "/ws") && !authenticated {
+    if (path.starts_with("/api/") || path == "/ws")
+        && !authenticated
+        && !(preview_get
+            && path
+                .split('/')
+                .nth(3)
+                .is_some_and(|team| team.contains('~')))
+    {
         return Err(Response::error(
             "401 Unauthorized",
             "GYUMU session required.",
@@ -530,7 +565,15 @@ fn handle(
         return Err(bad());
     }
     let length = length.parse::<usize>().unwrap_or(usize::MAX);
-    if length > BODY_LIMIT {
+    let body_limit = if matches!(
+        (method, path),
+        ("PUT", "/api/files/write") | ("POST", "/api/lsp/sync")
+    ) {
+        WORKBENCH_BODY_LIMIT
+    } else {
+        BODY_LIMIT
+    };
+    if length > body_limit {
         return Err(Response::error(
             "413 Content Too Large",
             "Request body is too large.",
@@ -538,6 +581,16 @@ fn handle(
     }
     if matches!(method, "GET" | "DELETE") && length != 0 {
         return Err(bad());
+    }
+    if preview_get {
+        return preview_response(
+            settings,
+            path,
+            origin,
+            token,
+            authenticated && request_origin != Some("null"),
+        )
+        .map(Some);
     }
     if method == "GET" && path == "/api/update/check" {
         let failure = || Response::error("502 Bad Gateway", "GYUMU could not check for updates.");
@@ -609,6 +662,14 @@ fn handle(
     }
     let method = method.to_owned();
     let path = path.to_owned();
+    let query = if matches!(
+        path.as_str(),
+        "/api/files" | "/api/files/read" | "/api/instructions" | "/api/lsp/diagnostics"
+    ) {
+        workbench_query(query).map_err(error_response)?
+    } else {
+        Default::default()
+    };
     let body_start = header_end + 4;
     let body_end = body_start + length;
     while bytes.len() < body_end {
@@ -622,6 +683,102 @@ fn handle(
     } else {
         Value::Null
     };
+    if changes && shutdown::Shutdown.requested() {
+        return Err(Response::error(
+            "503 Service Unavailable",
+            "Server is stopping.",
+        ));
+    }
+    let root = |team: Option<&str>, secretary: bool| {
+        let path = settings.lock().unwrap().workbench_root(team, secretary)?;
+        files::root(&path)
+    };
+    let query_arg = |key: &str| query.get(key).map(String::as_str);
+    let team = query_arg("team_id").filter(|team| !team.is_empty());
+    let file_path = || query_arg("path").ok_or_else(bad);
+    let workbench = match (method.as_str(), path.as_str()) {
+        ("GET", "/api/instructions") => {
+            let scope = query_arg("scope");
+            if !matches!(scope, None | Some("secretary")) || scope.is_some() && team.is_some() {
+                return Err(bad());
+            }
+            let root = root(team, scope.is_some()).map_err(error_response)?;
+            let instructions = crate::environment::detect_external_instructions(
+                &pty_hub::strip_windows_verbatim(&root),
+            );
+            Some(json!({"external_instructions": instructions}))
+        }
+        ("GET", "/api/usage") => {
+            let budgets = settings
+                .lock()
+                .unwrap()
+                .context_budgets()
+                .map_err(error_response)?;
+            Some(pty_hub.usage.report(budgets))
+        }
+        ("GET", "/api/files") => {
+            let root = root(team, false).map_err(error_response)?;
+            let mut result =
+                files::list(&root, query_arg("dir").unwrap_or_default()).map_err(error_response)?;
+            let team = team.unwrap_or("project");
+            let key = preview_key(token, team, &root);
+            result["preview_base"] = json!(format!("/api/preview/{team}~{key}/"));
+            Some(result)
+        }
+        ("GET", "/api/files/read") => Some(
+            files::read(&root(team, false).map_err(error_response)?, file_path()?)
+                .map_err(error_response)?,
+        ),
+        ("PUT", "/api/files/write") => {
+            let edit: files::WriteFile = serde_json::from_value(body.clone()).map_err(|_| bad())?;
+            let root = root(edit.team_id.as_deref(), false).map_err(error_response)?;
+            Some(files::write(&root, edit).map_err(error_response)?)
+        }
+        ("GET", "/api/lsp/status") => Some(lsp::status()),
+        ("GET", "/api/lsp/diagnostics") => Some(
+            lsp.diagnostics(&root(team, false).map_err(error_response)?, file_path()?)
+                .map_err(error_response)?,
+        ),
+        ("POST", "/api/lsp/sync") => {
+            let input: lsp::SyncDocument =
+                serde_json::from_value(body.clone()).map_err(|_| bad())?;
+            let root = root(input.team_id.as_deref(), false).map_err(error_response)?;
+            Some(lsp.sync(&root, input).map_err(error_response)?)
+        }
+        ("POST", "/api/lsp/hover" | "/api/lsp/complete" | "/api/lsp/definition") => {
+            let input: lsp::TextPosition =
+                serde_json::from_value(body.clone()).map_err(|_| bad())?;
+            let root = root(input.team_id.as_deref(), false).map_err(error_response)?;
+            let lsp_method = match path.as_str() {
+                "/api/lsp/hover" => "textDocument/hover",
+                "/api/lsp/complete" => "textDocument/completion",
+                _ => "textDocument/definition",
+            };
+            Some(
+                lsp.position(&root, input, lsp_method)
+                    .map_err(error_response)?,
+            )
+        }
+        ("POST", "/api/files/micro") => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct EditorFile {
+                team_id: Option<String>,
+                path: String,
+            }
+            let input: EditorFile = serde_json::from_value(body.clone()).map_err(|_| bad())?;
+            let root = root(input.team_id.as_deref(), false).map_err(error_response)?;
+            let file = files::regular_file(&root, &input.path).map_err(error_response)?;
+            let target = pty_hub
+                .start_editor(input.team_id.as_deref().unwrap_or("project"), root, file)
+                .map_err(error_response)?;
+            Some(json!({"target":target}))
+        }
+        _ => None,
+    };
+    if let Some(value) = workbench {
+        return Ok(Some(Response::json("200 OK", value)));
+    }
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/shells") => return Ok(Some(Response::json("200 OK", pty_hub.shells()))),
         ("GET", "/api/health") => {
@@ -697,6 +854,9 @@ fn handle(
             live.remove(crate::profile::SECRETARY_ID);
         }
         if (workdir_changed || shell_changed) && path.starts_with("/api/teams/") {
+            if workdir_changed && let Some(id) = value["id"].as_str() {
+                live.remove(&format!("editor:{id}"));
+            }
             for key in ["bodies", "machines"] {
                 for item in value[key].as_array().into_iter().flatten() {
                     if (workdir_changed || item["shell"].is_null())
@@ -757,6 +917,108 @@ fn read_before(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant) -> 
 }
 
 const INVALID_WORKDIR: &str = "The working directory must be an existing directory.";
+
+fn workbench_query(query: Option<&str>) -> Result<std::collections::HashMap<String, String>> {
+    let mut values = std::collections::HashMap::new();
+    for part in query
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .filter(|part| !part.is_empty())
+    {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        if values
+            .insert(files::decode(name, true)?, files::decode(value, true)?)
+            .is_some()
+        {
+            return Err(GyumuError::InvalidArgument(
+                "Duplicate query parameter".into(),
+            ));
+        }
+    }
+    Ok(values)
+}
+
+fn preview_key(token: &str, team: &str, root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"gyumu-workspace-preview\0");
+    hash.update(team.as_bytes());
+    hash.update(b"\0");
+    hash.update(root.as_os_str().as_encoded_bytes());
+    hash.update(b"\0");
+    hash.update(token.as_bytes());
+    hex::encode(hash.finalize())
+}
+
+fn preview_response(
+    settings: &Mutex<Settings>,
+    path: &str,
+    origin: &str,
+    token: &str,
+    authenticated: bool,
+) -> std::result::Result<Response, Response> {
+    let bad = || Response::error("400 Bad Request", "Invalid preview path.");
+    let unauthorized = || Response::error("401 Unauthorized", "GYUMU session required.");
+    let (namespace, relative) = path["/api/preview/".len()..]
+        .split_once('/')
+        .ok_or_else(bad)?;
+    let (team, key) = namespace
+        .split_once('~')
+        .map_or((namespace, None), |(team, key)| (team, Some(key)));
+    if team.is_empty()
+        || !team
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+        || key
+            .is_some_and(|key| key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(if authenticated { bad() } else { unauthorized() });
+    }
+    let team_id = (team != "project").then_some(team);
+    let root = (|| {
+        let path = settings.lock().unwrap().workbench_root(team_id, false)?;
+        files::root(&path)
+    })()
+    .map_err(|error| {
+        if authenticated {
+            error_response(error)
+        } else {
+            unauthorized()
+        }
+    })?;
+    if let Some(key) = key {
+        if key
+            .bytes()
+            .zip(preview_key(token, team, &root).bytes())
+            .fold(0, |diff, (left, right)| diff | (left ^ right))
+            != 0
+        {
+            return Err(unauthorized());
+        }
+    } else if !authenticated {
+        return Err(unauthorized());
+    }
+    let path = files::decode(relative, false).map_err(error_response)?;
+    let (content_type, body) = files::preview(&root, &path).map_err(error_response)?;
+    // A sandboxed document has an opaque origin. A workspace-scoped URL lets its
+    // assets load without forwarding the application cookie or exposing other APIs.
+    let assets = format!("{origin}/api/preview/{namespace}/");
+    Ok(Response {
+        status: "200 OK",
+        content_type,
+        body,
+        nonce: None,
+        allow_form: false,
+        headers: if key.is_some() {
+            "Access-Control-Allow-Origin: null\r\nContent-Disposition: inline\r\n".into()
+        } else {
+            "Content-Disposition: inline\r\n".into()
+        },
+        preview_policy: Some(format!(
+            "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' {assets}; style-src 'unsafe-inline' {assets}; img-src {assets} data: blob:; font-src {assets}; connect-src {assets}; base-uri 'none'; frame-ancestors {origin}; form-action {assets}"
+        )),
+    })
+}
 
 fn error_response(error: GyumuError) -> Response {
     // Parser errors and tool diagnostics may contain raw configuration or credentials.

@@ -45,6 +45,8 @@ pub struct DoctorReport {
     pub terminal: TerminalCapabilities,
     pub environment: EnvironmentCapabilities,
     pub providers: Vec<ProviderCapabilities>,
+    #[serde(default)]
+    pub external_instructions: Vec<crate::environment::ExternalInstructionFile>,
     pub healthy: bool,
 }
 
@@ -286,6 +288,9 @@ impl GyumuRuntime {
             terminal,
             environment,
             providers,
+            external_instructions: crate::environment::detect_external_instructions(
+                &self.config.paths.project_root,
+            ),
             healthy,
         })
     }

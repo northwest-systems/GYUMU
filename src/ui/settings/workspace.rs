@@ -571,6 +571,70 @@ impl Settings {
         Ok(workdir)
     }
 
+    pub(in crate::ui) fn workbench_root(
+        &self,
+        team: Option<&str>,
+        secretary: bool,
+    ) -> Result<PathBuf> {
+        if secretary {
+            let workspace = self.load_workspace()?;
+            return self.resolve_workdir(workspace.secretary.workdir.as_deref());
+        }
+        if let Some(team) = team {
+            let workspace = self.load_workspace()?;
+            let team = workspace
+                .teams
+                .iter()
+                .find(|item| item.id == team)
+                .ok_or_else(|| GyumuError::NotFound("Team".into()))?;
+            return self.resolve_workdir(team.workdir.as_deref());
+        }
+        self.resolve_workdir(None)
+    }
+
+    pub(in crate::ui) fn context_budgets(&self) -> Result<Vec<super::super::usage::ContextBudget>> {
+        let workspace = self.load_workspace()?;
+        let profiles = self.profiles()?;
+        let mut budgets = Vec::new();
+        let secretary = ProfileId::parse(&workspace.secretary.persona_id)?;
+        for (team, target, persona, generation) in
+            std::iter::once((None, SECRETARY_ID, &secretary, 1)).chain(
+                workspace.teams.iter().flat_map(|team| {
+                    team.bodies.iter().map(|body| {
+                        (
+                            Some(team.id.as_str()),
+                            body.id.as_str(),
+                            &body.persona_id,
+                            body.generation,
+                        )
+                    })
+                }),
+            )
+        {
+            if let Ok(profile) = profiles.load(persona) {
+                let path = checked(
+                    &self.data,
+                    Path::new("ui-pty")
+                        .join(target)
+                        .join(generation.to_string())
+                        .join("context.md"),
+                )
+                .ok();
+                let limits = &profile.config.limits;
+                budgets.push(super::super::usage::ContextBudget::new(
+                    team,
+                    target,
+                    persona.as_str(),
+                    generation,
+                    path.as_deref(),
+                    limits.context_pack_tokens_estimated,
+                    limits.context_rebirth_ratio,
+                ));
+            }
+        }
+        Ok(budgets)
+    }
+
     fn workdir_view(&self, view: &mut Value, workdir: Option<&str>) {
         view["workdir"] = json!(workdir);
         let path = self
@@ -641,7 +705,9 @@ impl Settings {
         let workspace = self.load_workspace()?;
         let mut live = HashSet::new();
         live.insert(SECRETARY_ID.to_owned());
+        live.insert("editor:project".into());
         for team in &workspace.teams {
+            live.insert(format!("editor:{}", team.id));
             for body in &team.bodies {
                 if body.status_from_osc || !body.status.stopped() {
                     live.insert(body.id.clone());

@@ -87,6 +87,7 @@ impl Settings {
             env.insert("PATH".into(), path.to_string_lossy().into_owned());
         }
         let provider = profile.default_provider()?;
+        env.insert("GYUMU_PROVIDER".into(), provider.as_str().into());
         let mut launch = build_adapter(provider)?
             .prepare(&context, &workdir, env)?
             .spec;
