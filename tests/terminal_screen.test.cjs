@@ -1,0 +1,186 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const { Script, runInNewContext } = require("node:vm");
+
+const page = readFileSync(join(__dirname, "../src/ui/index.html"), "utf8");
+const script = page.match(/<script nonce="GYUMU_NONCE">([\s\S]*?)<\/script>/)[1];
+const model = script.slice(script.indexOf("const terminalColors"), script.indexOf("function terminalBuffer"));
+const keys = script.slice(script.indexOf("const terminalKeys"), script.indexOf("function terminalCanWrite"));
+const { TerminalScreen, terminalKey } = runInNewContext(model + keys + "\n({ TerminalScreen, terminalKey });");
+const row = (terminal, y) => terminal.buffer.lines[y].cells.map(cell => cell.text).join("");
+const cell = (terminal, x, y = 0) => terminal.buffer.lines[y].cells[x];
+
+test("embedded JavaScript parses under the page's nonce", () => {
+  assert.doesNotThrow(() => new Script(script, { filename: "src/ui/index.html" }));
+});
+
+test("cursor addressing, relative movement, save and overwrite", () => {
+  const terminal = new TerminalScreen(12, 6);
+  terminal.feed("first\rNEW\n\x1b[2D!\x1b[1C?\x1b[2E\x1b[2Gx\x1b7");
+  assert.equal(row(terminal, 0).trimEnd(), "NEWst");
+  assert.equal(row(terminal, 1).trimEnd(), " ! ?");
+  assert.equal(row(terminal, 3).trimEnd(), " x");
+  terminal.feed("\x1b[1F\x1b[2B\x1b[1A\x1b[6d\x1b[4Gz\x1b8Y\x1b[s\x1b[1;6f.\x1b[uZ");
+  assert.equal(row(terminal, 0).trimEnd(), "NEWst.");
+  assert.equal(row(terminal, 3).trimEnd(), " xYZ");
+  assert.equal(row(terminal, 5).trimEnd(), "   z");
+  terminal.feed("\x1b[5;1H\tT\bX\b!");
+  assert.equal(row(terminal, 4).trimEnd(), "        !");
+});
+
+test("erase display and line, edit characters and scroll only within margins", () => {
+  const terminal = new TerminalScreen(8, 5);
+  terminal.feed("abcdefgh\x1b[1;3H\x1b[2@\x1b[P\x1b[2X");
+  assert.equal(row(terminal, 0), "ab  def ");
+  terminal.feed("\x1b[1K\x1b[1;5H\x1b[K");
+  assert.equal(row(terminal, 0), "        ");
+  terminal.feed("\x1b[1;1Htop\x1b[2;1Htwo\x1b[3;1Hthree\x1b[4;1Hfour\x1b[5;1Hbottom");
+  terminal.feed("\x1b[2;4r\x1b[3;1H\x1b[L");
+  assert.equal(row(terminal, 2).trim(), "");
+  assert.equal(row(terminal, 3).trim(), "three");
+  terminal.feed("\x1b[M\x1b[S\x1b[T");
+  assert.equal(row(terminal, 0).trim(), "top");
+  assert.equal(row(terminal, 4).trim(), "bottom");
+  assert.equal(row(terminal, 2).trim(), "three");
+  terminal.feed("\x1b[3;3H\x1b[1J");
+  assert.equal(row(terminal, 0).trim(), "");
+  assert.equal(row(terminal, 2).trim(), "ee");
+  assert.equal(row(terminal, 4).trim(), "bottom");
+  terminal.feed("\x1b[J");
+  assert.equal(row(terminal, 4).trim(), "");
+  terminal.feed("test\x1b[2J");
+  assert.equal(row(terminal, 2).trim(), "");
+});
+
+test("SGR stores attributes per cell and decodes palette and truecolor forms", () => {
+  const terminal = new TerminalScreen();
+  terminal.feed("\x1b[1;2;3;4;7;91;104mA\x1b[22;23;24;27;38;5;196;48;2;1;2;3mB");
+  terminal.feed("\x1b[38:2::44:55:66;48;5;240mC\x1b[39;49mD\x1b[0mE");
+  const plain = value => ({ ...value });
+  assert.deepEqual(plain(cell(terminal, 0).style), {
+    bold: true, dim: true, italic: true, underline: true, inverse: true,
+    fg: "#ffa1ac", bg: "#a6c9ff"
+  });
+  assert.deepEqual(plain(cell(terminal, 1).style), { fg: "rgb(255,0,0)", bg: "rgb(1,2,3)" });
+  assert.deepEqual(plain(cell(terminal, 2).style), { fg: "rgb(44,55,66)", bg: "rgb(88,88,88)" });
+  assert.deepEqual(plain(cell(terminal, 3).style), {});
+  assert.deepEqual(plain(cell(terminal, 4).style), {});
+});
+
+test("alternate screens, origin, delayed wrap and cursor visibility", () => {
+  const terminal = new TerminalScreen(6, 4);
+  terminal.feed("main\x1b[?1049hALT\x1b[?25l");
+  assert.equal(row(terminal, 0).trimEnd(), "ALT");
+  assert.equal(terminal.cursorVisible, false);
+  terminal.feed("\x1b[?1049l\x1b[?25h!");
+  assert.equal(row(terminal, 0).trimEnd(), "main!");
+  assert.equal(terminal.cursorVisible, true);
+  terminal.feed("\x1b[?47hforty\x1b[?47l\x1b[?47h");
+  assert.equal(row(terminal, 0).trimEnd(), "forty");
+  terminal.feed("\x1b[?1047l\x1b[?1047h");
+  assert.equal(row(terminal, 0).trim(), "");
+  terminal.feed("\x1b[2;3r\x1b[?6h\x1b[2;6HX");
+  assert.equal(cell(terminal, 5, 2).text, "X");
+  assert.equal(terminal.buffer.wrap, true);
+  terminal.feed("Y");
+  assert.equal(row(terminal, 1), "     X");
+  assert.equal(row(terminal, 2), "Y     ");
+  assert.equal(terminal.history.length, 0);
+});
+
+test("full-width Japanese, combining characters and split surrogate pairs", () => {
+  const terminal = new TerminalScreen(8, 3);
+  terminal.feed("A日本" + "\ud83d");
+  terminal.feed("\ude00e\u0301");
+  assert.equal(row(terminal, 0), "A日本😀é");
+  assert.deepEqual(Array.from(terminal.buffer.lines[0].cells, value => value.width), [1, 2, 0, 2, 0, 2, 0, 1]);
+  terminal.feed("Z\x1b[1;3H!");
+  assert.equal(row(terminal, 0), "A !本😀é");
+  assert.equal(row(terminal, 1), "Z       ");
+  terminal.resize(4, 3);
+  assert.equal(row(terminal, 0), "A ! ");
+  terminal.resize(10, 5);
+  assert.equal(terminal.buffer.lines.length, 5);
+  assert.equal(terminal.buffer.lines[0].cells.length, 10);
+});
+
+test("scrollback is bounded and ED 3 clears it without touching the screen", () => {
+  const terminal = new TerminalScreen(8, 2);
+  for (let index = 0; index < 1010; index++) terminal.feed(index + "\r\n");
+  assert.equal(terminal.history.length, 1000);
+  assert.equal(terminal.history[0].cells.map(cell => cell.text).join("").trim(), "9");
+  terminal.feed("\x1b[3J");
+  assert.equal(terminal.history.length, 0);
+  assert.equal(row(terminal, 0).trim(), "1009");
+});
+
+test("OSC and DCS are consumed across arbitrary chunks and device reports match the cursor", () => {
+  const data = "あ\x1b]0;window title\x1b\\\x1bPqdelimit\x1b\\\x1b[>0m\x1b(Bい\x1b[6n";
+  for (let split = 0; split <= data.length; split++) {
+    const replies = [];
+    const terminal = new TerminalScreen(12, 2, reply => replies.push(reply));
+    terminal.feed(data.slice(0, split));
+    terminal.feed(data.slice(split));
+    assert.equal(terminal.title, "window title");
+    assert.equal(row(terminal, 0).trimEnd(), "あい");
+    assert.deepEqual(replies, ["\x1b[1;5R"]);
+  }
+});
+
+test("DEC line drawing can be selected and restored without consuming text", () => {
+  const terminal = new TerminalScreen(12, 2);
+  terminal.feed("\x1b(0lqk\x1b7\x1b(Bq\x1b8m\x1b)0\x0ex\x0fq");
+  assert.equal(row(terminal, 0).trimEnd(), "┌─┐└│─");
+});
+
+test("direct keys encode VT input and respect application cursor and modifiers", () => {
+  const terminal = new TerminalScreen();
+  const key = (key, modifiers = {}) => terminalKey({
+    key, shiftKey: false, altKey: false, ctrlKey: false, getModifierState: () => false, ...modifiers
+  }, terminal);
+  assert.equal(key("Enter"), "\r");
+  assert.equal(key("Backspace"), "\x7f");
+  assert.equal(key("Escape"), "\x1b");
+  assert.equal(key("F2"), "\x1bOQ");
+  assert.equal(key("PageDown"), "\x1b[6~");
+  assert.equal(key("ArrowUp"), "\x1b[A");
+  assert.equal(key("Home"), "\x1b[H");
+  assert.equal(key("End", { shiftKey: true }), "\x1b[1;2F");
+  assert.equal(key("c", { ctrlKey: true }), "\x03");
+  assert.equal(key("d", { ctrlKey: true }), "\x04");
+  assert.equal(key("界"), "界");
+  terminal.feed("\x1b[?1h");
+  assert.equal(key("ArrowUp"), "\x1bOA");
+});
+
+test("the CLI form sends text and Enter separately and supports an empty submission", () => {
+  const packets = [];
+  const timers = [];
+  const element = { dataset: { target: "body-test" } };
+  const submitCode = script.slice(script.indexOf("let terminalSubmission;"), script.indexOf("function bodySessionRunning"));
+  const submit = runInNewContext(submitCode + "\nsubmitTerminal", {
+    activeTerminal: () => element,
+    terminalCanWrite: () => true,
+    sendTerminalInput: (_, data) => { packets.push(data); return true; },
+    ptyRevision: 1,
+    isAttached: ({ id }) => id === element.dataset.target,
+    sendWS: ({ data }) => packets.push(data),
+    setTimeout: (callback, delay) => timers.push({ callback, delay }),
+    syncPTY: () => {},
+    updateConnection: () => {},
+    drafts: new Map()
+  });
+  const input = { value: "command", focus() {} };
+  const form = { querySelector: () => input };
+  submit(form);
+  assert.deepEqual(packets, ["command"]);
+  assert.equal(timers[0].delay, 100);
+  assert.equal(input.value, "");
+  timers.shift().callback();
+  assert.deepEqual(packets, ["command", "\r"]);
+  submit(form);
+  assert.deepEqual(packets, ["command", "\r", "\r"]);
+  assert.equal(timers.length, 0);
+});

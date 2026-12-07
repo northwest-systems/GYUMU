@@ -17,14 +17,13 @@ impl Settings {
         scope: &str,
         persona: &ProfileId,
         generation: u32,
+        workdir: PathBuf,
         mut env: std::collections::BTreeMap<String, String>,
     ) -> Result<PtyTargetPlan> {
         let profile = self.profiles()?.load(persona)?;
         let individual_id = IndividualId::parse(target)?;
         let work_scope = WorkScopeId::parse(scope)?;
-        let workdir = strip_windows_verbatim(&self.project)
-            .to_string_lossy()
-            .into_owned();
+        let workdir = workdir.to_string_lossy().into_owned();
         let data_dir = strip_windows_verbatim(&self.data);
         let context_dir = checked(
             &data_dir,
@@ -61,7 +60,12 @@ impl Settings {
             &tools,
         )?;
         env.extend([
-            ("GYUMU_PROJECT_ROOT".into(), workdir.clone()),
+            (
+                "GYUMU_PROJECT_ROOT".into(),
+                strip_windows_verbatim(&self.project)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             (
                 "GYUMU_DATA_DIR".into(),
                 data_dir.to_string_lossy().into_owned(),

@@ -14,12 +14,16 @@ use tungstenite::{Message, WebSocket, protocol::Role};
 
 const LEASE: &str = "fixture-lease-7be342f0";
 const CONNECTION_TOKEN: &str = "fixture-connection-a97aa0";
+const UI_VERSION: &str = "0.1.1";
 
 #[test]
 fn workspace_library_equipment_composes_saved_persona_documents() {
     let server = Server::start();
     let root = server.ok("GET", "/api/workspace", None);
-    assert_eq!(root["versions"], json!({"gyumu": "0.1.0", "ui": "0.1.0"}));
+    assert_eq!(
+        root["versions"],
+        json!({"gyumu": env!("CARGO_PKG_VERSION"), "ui": UI_VERSION})
+    );
     assert_eq!(root["teams"], json!([]));
     assert_eq!(
         root["library"],
@@ -27,7 +31,10 @@ fn workspace_library_equipment_composes_saved_persona_documents() {
     );
     assert_eq!(
         root["secretary"],
-        json!({"persona_id": "secretary", "notes": [], "chat": []})
+        json!({
+            "persona_id": "secretary", "notes": [], "chat": [],
+            "workdir": null, "effective_workdir": server.project,
+        })
     );
     assert_eq!(root["personas"].as_array().unwrap().len(), 2);
     let saved = fs::read_to_string(server.data.join("ui-workspace.json")).unwrap();
@@ -352,7 +359,16 @@ fn workspace_persists_team_operations_and_authorizes_workspace_status() {
     assert_eq!(root["unread_notifications"], 2);
     let saved: Value =
         serde_json::from_slice(&fs::read(server.data.join("ui-workspace.json")).unwrap()).unwrap();
-    assert_eq!(saved["teams"], root["teams"]);
+    let mut teams = root["teams"].clone();
+    for team in teams.as_array_mut().unwrap() {
+        let fields = team.as_object_mut().unwrap();
+        assert_eq!(fields.remove("workdir"), Some(Value::Null));
+        assert_eq!(
+            fields.remove("effective_workdir"),
+            Some(json!(server.project))
+        );
+    }
+    assert_eq!(saved["teams"], teams);
     assert_eq!(saved["secretary"]["chat"], json!([]));
     server.ok(
         "DELETE",
@@ -509,6 +525,157 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
         server.ok("GET", "/api/workspace", None)["teams"][0]["id"],
         team["id"]
     );
+}
+
+#[test]
+fn workdir_validation_and_changes_apply_to_all_workspace_ptys() {
+    let server = Server::start();
+    let first = server.project.join("first workdir");
+    let second = server.project.join("second workdir");
+    for (directory, marker) in [(&first, "first-cwd-marker"), (&second, "second-cwd-marker")] {
+        fs::create_dir(directory).unwrap();
+        fs::write(directory.join("workdir-marker.txt"), format!("{marker}\n")).unwrap();
+    }
+    let assert_path = |value: &Value, expected: &std::path::Path| {
+        let actual = PathBuf::from(value["effective_workdir"].as_str().unwrap());
+        assert_eq!(
+            actual.canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+    };
+    let assert_invalid = |method: &str, path: &str, value: Value| {
+        let (status, response) = server.call(method, path, Some(value));
+        assert_eq!(status, 400, "{response}");
+        assert!(
+            response.to_string().contains("existing directory"),
+            "{response}"
+        );
+    };
+    assert_invalid(
+        "POST",
+        "/api/teams",
+        json!({"name": "Invalid", "workdir": "missing"}),
+    );
+    assert_path(&server.ok("GET", "/api/secretary", None), &server.project);
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({"name": "Workdirs", "workdir": "first workdir"})),
+    );
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    let body = server.mock_body(&team_path);
+    let body_id = body["id"].as_str().unwrap();
+    let command = if cfg!(windows) {
+        "type workdir-marker.txt"
+    } else {
+        r#"IFS= read -r marker < workdir-marker.txt; printf '%s\n' "$marker"; exec /bin/sh -i"#
+    };
+    let machine = server.ok(
+        "POST",
+        &format!("{team_path}/machines"),
+        Some(json!({"name": "Shell", "status": "running", "command": command})),
+    );
+    let machine_id = machine["id"].as_str().unwrap();
+    server.ok(
+        "PUT",
+        "/api/personas/secretary",
+        Some(json!({"provider": "mock"})),
+    );
+    server.ok(
+        "PUT",
+        "/api/secretary",
+        Some(json!({"workdir": "first workdir"})),
+    );
+
+    let root = server.ok("GET", "/api/workspace", None);
+    for value in [&root["teams"][0], &root["secretary"]] {
+        assert_eq!(value["workdir"], "first workdir");
+        assert_path(value, &first);
+    }
+    assert_path(&server.ok("GET", "/api/secretary", None), &first);
+    let attach = |ws: &mut WebSocket<TcpStream>, target: &str, marker: &str| {
+        ws_send(ws, json!({"type": "pty.attach", "target": target}));
+        let mut attached = false;
+        let mut output = String::new();
+        while !attached || !output.contains(marker) {
+            let event = ws_read(ws);
+            assert_ne!(event["type"], "pty.error", "{event}");
+            assert_ne!(event["type"], "pty.exit", "{event}");
+            if event["target"] == target {
+                attached |= event["type"] == "pty.attached";
+                if let Some(data) = event["data"].as_str() {
+                    output.push_str(data);
+                }
+            }
+        }
+    };
+    let workdir_line = |target: &str, expected: &std::path::Path| {
+        let context =
+            fs::read_to_string(server.data.join(format!("ui-pty/{target}/1/context.md"))).unwrap();
+        let path = context
+            .lines()
+            .find_map(|line| line.strip_prefix("- Workdir: `")?.strip_suffix('`'))
+            .unwrap();
+        assert_eq!(
+            PathBuf::from(path).canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+    };
+    let mut body_ws = websocket_client(&server);
+    let mut machine_ws = websocket_client(&server);
+    let mut secretary_ws = websocket_client(&server);
+    attach(&mut body_ws, body_id, "profile=mock-worker");
+    attach(&mut machine_ws, machine_id, "first-cwd-marker");
+    attach(&mut secretary_ws, "secretary", "profile=secretary");
+    workdir_line(body_id, &first);
+    workdir_line("secretary", &first);
+
+    assert_invalid(
+        "PUT",
+        &team_path,
+        json!({"workdir": "first workdir/workdir-marker.txt"}),
+    );
+    assert_invalid("PUT", "/api/secretary", json!({"workdir": "missing"}));
+    assert_path(
+        &server.ok("GET", "/api/workspace", None)["teams"][0],
+        &first,
+    );
+    assert_path(&server.ok("GET", "/api/secretary", None), &first);
+    server.ok("PUT", &team_path, Some(json!({"workdir": second})));
+    server.ok(
+        "PUT",
+        "/api/secretary",
+        Some(json!({"workdir": "second workdir"})),
+    );
+    for (ws, target) in [
+        (&mut body_ws, body_id),
+        (&mut machine_ws, machine_id),
+        (&mut secretary_ws, "secretary"),
+    ] {
+        loop {
+            let event = ws_read(ws);
+            if event["type"] == "pty.detached" {
+                assert_eq!(
+                    event,
+                    json!({"type": "pty.detached", "target": target, "reason": "session_stopped"})
+                );
+                break;
+            }
+        }
+    }
+
+    attach(&mut body_ws, body_id, "profile=mock-worker");
+    attach(&mut machine_ws, machine_id, "second-cwd-marker");
+    attach(&mut secretary_ws, "secretary", "profile=secretary");
+    workdir_line(body_id, &second);
+    workdir_line("secretary", &second);
+
+    let team = server.ok("PUT", &team_path, Some(json!({"workdir": ""})));
+    let secretary = server.ok("PUT", "/api/secretary", Some(json!({"workdir": null})));
+    for value in [&team, &secretary] {
+        assert!(value["workdir"].is_null());
+        assert_path(value, &server.project);
+    }
 }
 
 #[test]
@@ -936,7 +1103,7 @@ fn websocket_client(server: &Server) -> WebSocket<TcpStream> {
     let mut ws = WebSocket::from_raw_socket(socket, Role::Client, None);
     assert_eq!(
         ws_read(&mut ws),
-        json!({"type": "hello", "gyumu_version": "0.1.0", "ui_version": "0.1.0"})
+        json!({"type": "hello", "gyumu_version": env!("CARGO_PKG_VERSION"), "ui_version": UI_VERSION})
     );
     ws
 }
