@@ -220,19 +220,33 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .terminal-row { height: 20px; white-space: pre; unicode-bidi: bidi-override; }
 .terminal-wide { display: inline-block; width: 2ch; vertical-align: top; }
 .terminal-cursor {
-  position: absolute; height: 20px; width: 1ch; border: 1px solid var(--glow);
+  position: absolute; inset: 0 auto auto 0; height: 20px; width: 1ch; border: 1px solid var(--glow);
   pointer-events: none;
 }
+.terminal:focus-within { border-color: var(--glow-core); box-shadow: inset 0 0 8px rgba(138,207,255,.32); }
 .terminal:focus-within .terminal-cursor { background: rgba(138,207,255,.33); }
+.terminal-ime-anchor { position: absolute; pointer-events: none; }
 .terminal-ime {
   position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px;
   padding: 0; border: 0; opacity: 0; overflow: hidden; pointer-events: none;
 }
-.osc-strip { font-size: 12px; }
-.osc-strip pre { max-height: 3.5em; overflow: hidden scroll; }
+.terminal-preedit { position: absolute; white-space: pre; background: var(--bg); text-decoration: underline; }
+.terminal-hint { visibility: hidden; white-space: nowrap; }
+:has(> .terminal[data-writable="true"]:not(:focus-within)) > .statusbar .terminal-hint { visibility: visible; }
+.osc-strip { padding: 4px 12px; font-size: 12px; }
+.osc-strip summary { cursor: pointer; }
+.osc-strip pre { max-height: 7em; margin: 4px 0 0; overflow: hidden scroll; white-space: pre-wrap; }
 .chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow: hidden scroll; }
 .chat-panel { display: flex; flex-direction: column; gap: 8px; }
 .chat-panel > :not(.chat-log) { flex: none; }
+.chat-composer { display: grid; gap: 4px; }
+.chat-composer textarea {
+  min-height: calc(2lh + 16px + 2 * var(--border-w));
+  max-height: calc(5lh + 16px + 2 * var(--border-w));
+  resize: none;
+}
+.chat-composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.chat-composer-bar button { padding: 2px 6px; }
 .briefing-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .briefing-gallery figure { margin: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface); }
 .briefing-gallery button { width: 100%; text-align: left; text-overflow: ellipsis; overflow: hidden; }
@@ -374,7 +388,6 @@ dialog#secretary-panel[open] {
 .secretary-queries button { width: 100%; height: 32px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .secretary-panel .panel-title, #modal-form > .panel-title { justify-content: space-between; }
 .secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
-.secretary-content .input-line > * { height: 32px; }
 #modal.danger, #modal.danger #modal-submit { border-color: #FF9CA5; }
 #modal.danger #modal-submit { color: #FF9CA5; }
 #modal-content { display: grid; gap: 12px; }
@@ -443,8 +456,9 @@ dialog#secretary-panel[open] {
   .party-roster { min-height: 0; align-content: start; overflow: hidden scroll; }
   .party-detail { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
   .party-detail > :not(.chat-panel):not(.terminal) { flex: none; }
-  .party-detail:not(.body-chat-detail):not(:has(> .terminal)) { overflow: hidden scroll; }
-  .chat-panel, .chat-panel .chat-log, .party-detail > .terminal { flex: 1; min-height: 0; max-height: none; }
+  .party-detail:not(.body-chat-detail) { overflow: hidden scroll; }
+  .chat-panel, .chat-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
+  .party-detail > .terminal { min-height: 120px; }
 }
 @media (width < 1100px) {
   .shell { grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); }
@@ -647,7 +661,6 @@ let bodyView = "chat";
 let ptyTarget;
 let ptyAttachment;
 let ptyFailure;
-let ptyRevision = 0;
 let ptySnapshotReceived = false;
 let permissionPage = 0;
 let machineActor = "operator";
@@ -658,6 +671,12 @@ let secretaryBusy = false;
 let modalHandler;
 let iconEditor;
 const drafts = new Map();
+const composingInputs = new WeakSet();
+const chatEnterModeKey = "gyumu-ui-enter-mode-v1";
+let chatEnterMode = "enter-send";
+try {
+  if (localStorage.getItem(chatEnterModeKey) === "ctrl-enter-send") chatEnterMode = "ctrl-enter-send";
+} catch {}
 const screen = document.querySelector("#screen");
 const notice = document.querySelector("#notice");
 const modal = document.querySelector("#modal");
@@ -902,6 +921,10 @@ async function refreshWorkspace() {
   try {
     const data = await request("/api/workspace");
     if (serial !== refreshSerial) return;
+    if (composingInputs.has(document.activeElement)) {
+      scheduleRefresh();
+      return;
+    }
     const previousSecretary = state.secretary;
     applyWorkspace(data);
     render(undefined, true);
@@ -1509,7 +1532,11 @@ function activeTerminal() {
 function mountTerminal(root, previous) {
   const placeholder = root.querySelector(".terminal");
   if (placeholder && previous?.dataset.target === placeholder.dataset.target) {
+    const oscStrip = previous.nextElementSibling;
+    updateOscStrip(previous, terminalBuffer(previous.dataset.target).osc);
     previous.dataset.writable = placeholder.dataset.writable;
+    previous.querySelector(".terminal-ime").readOnly = placeholder.querySelector(".terminal-ime").readOnly;
+    placeholder.nextElementSibling.replaceWith(oscStrip);
     placeholder.replaceWith(previous);
   }
   scheduleTerminalPaint();
@@ -1536,6 +1563,7 @@ function paintTerminal(element, terminal) {
     view = {
       rows: element.querySelector(".terminal-rows"),
       cursor: element.querySelector(".terminal-cursor"),
+      inputAnchor: element.querySelector(".terminal-ime-anchor"),
       nodes: new WeakMap(),
       lines: []
     };
@@ -1571,8 +1599,8 @@ function paintTerminal(element, terminal) {
     else view.rows.insertBefore(cached.node, sibling);
   }
   view.cursor.hidden = !terminal.cursorVisible;
-  view.cursor.style.left = terminal.buffer.x + "ch";
-  view.cursor.style.top = (lines.length - terminal.rows + terminal.buffer.y) * height + "px";
+  view.inputAnchor.style.left = terminal.buffer.x + "ch";
+  view.inputAnchor.style.top = (lines.length - terminal.rows + terminal.buffer.y) * height + "px";
   element.title = terminal.title;
   if (atEnd) element.scrollTop = element.scrollHeight;
   else if (anchor) {
@@ -1628,7 +1656,7 @@ const terminalCursorKeys = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", Arro
 
 function terminalKey(event, terminal) {
   const { key } = event;
-  if (event.isComposing || event.metaKey) return;
+  if (event.isComposing || event.keyCode === 229 || event.metaKey) return;
   if (event.ctrlKey && !event.getModifierState("AltGraph")) {
     const upper = key.toUpperCase();
     if (/^[A-Z@[\\\]^_]$/.test(upper)) return String.fromCharCode(upper.charCodeAt(0) & 31);
@@ -1657,30 +1685,6 @@ function sendTerminalInput(element, data, follow = true) {
   return true;
 }
 
-let terminalSubmission;
-
-function submitTerminal(form) {
-  const element = activeTerminal();
-  const input = form.querySelector("#terminal-input");
-  if (!element || !terminalCanWrite(element) || terminalSubmission === ptyRevision) return;
-  const { target } = element.dataset;
-  const revision = ptyRevision;
-  const data = input.value;
-  if (!sendTerminalInput(element, data || "\r")) return;
-  if (data) {
-    terminalSubmission = revision;
-    setTimeout(() => {
-      if (terminalSubmission === revision) terminalSubmission = undefined;
-      if (revision === ptyRevision && isAttached({ id: target })) sendWS({ type: "pty.input", data: "\r" });
-      syncPTY();
-      updateConnection();
-    }, 100);
-  }
-  drafts.delete(target + "-pty");
-  input.value = "";
-  input.focus();
-}
-
 function bodySessionRunning(body) {
   return !disconnectStatuses.includes(body.status);
 }
@@ -1699,9 +1703,8 @@ function syncPTY() {
   const target = secretaryCliVisible() && !document.hidden ? secretarySession.id :
     machine && machine.status !== "stopped" && machineAccess(machine) !== "none" ? machine.id :
     body && bodySessionRunning(body) ? body.id : undefined;
-  if (target === ptyTarget || terminalSubmission === ptyRevision) return false;
+  if (target === ptyTarget) return false;
   if (ptyTarget) sendWS({ type: "pty.detach" });
-  ptyRevision++;
   ptySnapshotReceived = false;
   ptyTarget = undefined;
   ptyAttachment = undefined;
@@ -1729,9 +1732,8 @@ function updateConnection() {
   if (status) status.textContent = "WS: " + wsStatus;
   const pty = root.querySelector("[data-pty-status]");
   if (pty) pty.textContent = ptyStatus(session);
-  const writable = isAttached(session) && (cli || !activeMachine() || machineAccess(session) === "operate");
-  root.querySelectorAll("#terminal-input, #terminal-form button, #machine-form button")
-    .forEach(input => { input.disabled = !writable; });
+  const terminal = root.querySelector(".terminal");
+  if (terminal) terminal.querySelector(".terminal-ime").readOnly = !terminalCanWrite(terminal);
 }
 
 function resizePTY() {
@@ -1760,10 +1762,19 @@ function updateLog(log, text) {
   log.scrollTop = atEnd ? log.scrollHeight : top;
 }
 
+function updateOscStrip(terminal, osc) {
+  if (!terminal) return;
+  const strip = terminal.nextElementSibling;
+  strip.querySelector("summary").textContent = oscSummary(osc.length);
+  const log = strip.querySelector("pre");
+  const text = osc.join("\n") || "制御イベントはまだありません。";
+  if (log.textContent !== text) updateLog(log, text);
+}
+
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (writePending) scheduleRefresh();
+    if (writePending || composingInputs.has(document.activeElement)) scheduleRefresh();
     else refreshWorkspace();
   }, 120);
 }
@@ -1794,7 +1805,6 @@ function onSocketMessage(event) {
       break;
     case "pty.exit":
       if (target !== ptyTarget) break;
-      ptyRevision++;
       ptyAttachment = undefined;
       ptyFailure = "EXITED";
       updateConnection();
@@ -1803,7 +1813,6 @@ function onSocketMessage(event) {
     case "pty.detached":
       if (target === ptyAttachment) ptyAttachment = undefined;
       if (target === ptyTarget && message.reason === "session_stopped") {
-        ptyRevision++;
         ptySnapshotReceived = false;
         terminals.delete(target);
         ptyTarget = undefined;
@@ -1866,11 +1875,8 @@ function onSocketMessage(event) {
       const { osc } = terminalBuffer(target);
       osc.push(protocol + "  " + message.payload);
       if (osc.length > 100) osc.shift();
-      if (secretaryCliVisible() && target === secretarySession.id) {
-        updateLog(secretaryPanel.querySelector(".osc-strip pre"), osc.join("\n"));
-      } else if (state.tab === "party" && target === (activeMachine() || activeBody())?.id) {
-        updateLog(screen.querySelector(".osc-strip pre"), osc.join("\n"));
-      }
+      const terminal = (target === secretarySession.id ? secretaryPanel : screen).querySelector(".terminal");
+      if (terminal?.dataset.target === target) updateOscStrip(terminal, osc);
       if (protocol === "7501") scheduleRefresh();
       break;
     }
@@ -1892,7 +1898,6 @@ function connectWS() {
   connection.addEventListener("message", onSocketMessage);
   connection.addEventListener("close", () => {
     wsStatus = "RECONNECTING";
-    ptyRevision++;
     ptySnapshotReceived = false;
     ptyTarget = undefined;
     ptyAttachment = undefined;
@@ -2146,6 +2151,7 @@ function render(preferredFocus, preserve = false) {
     (state.loaded && state.tab === "party" ? "" : connectionStatus());
   mountTerminal(screen, previousTerminal);
   applyLayoutValues(screen);
+  resizeChatComposer(screen.querySelector("#chat-input"));
   screen.scrollTop = renderedTab === state.tab ? scrollTop : 0;
   renderedTab = state.tab;
   screen.querySelectorAll(regions).forEach((node, index) => {
@@ -2324,6 +2330,7 @@ function connectionStatus(team, body, machine) {
     ${team ? `<span>${escape(team.name)}</span>` : ""}
     ${body ? `<span>TTJ ${shortStatus(body)}</span>` : machine ? `<span>プロセス ${machineStatuses[machine.status]}</span>` : ""}
     ${body || machine ? `<span data-pty-status>${ptyStatus(body || machine)}</span>` : ""}
+    ${(machine ? machineAccess(machine) === "operate" : body && bodyView === "pty") ? terminalHint : ""}
   </footer>`;
 }
 
@@ -2590,18 +2597,65 @@ function chatMessage(entry, body, team) {
   </div>`;
 }
 
+function chatEnterSubmits(event, mode, mac = false) {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) return false;
+  if (mode === "ctrl-enter-send") return (event.ctrlKey && !event.metaKey) || (mac && event.metaKey);
+  return !event.ctrlKey && !event.metaKey;
+}
+
+function nextChatEnterMode(mode) {
+  return mode === "enter-send" ? "ctrl-enter-send" : "enter-send";
+}
+
+const macChatKeyboard = navigator.platform.startsWith("Mac");
+
+function chatEnterLabels() {
+  return chatEnterMode === "enter-send"
+    ? { help: "Enter: 送信 / Shift+Enter: 改行", toggle: "Enterで送信中（切替）" }
+    : { help: `Enter: 改行 / ${macChatKeyboard ? "⌘" : "Ctrl"}+Enter: 送信`, toggle: "Enterで改行中（切替）" };
+}
+
+function toggleChatEnterMode() {
+  chatEnterMode = nextChatEnterMode(chatEnterMode);
+  try { localStorage.setItem(chatEnterModeKey, chatEnterMode); } catch {}
+  const { help, toggle } = chatEnterLabels();
+  for (const bar of document.querySelectorAll(".chat-composer-bar")) {
+    bar.querySelector(".chat-enter-help").textContent = help;
+    bar.querySelector('[data-action="toggle-enter-mode"]').textContent = toggle;
+  }
+}
+
+function resizeChatComposer(field) {
+  if (!field?.clientWidth) return;
+  const scrollTop = field.scrollTop;
+  field.style.height = "auto";
+  field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + "px";
+  field.scrollTop = scrollTop;
+}
+
+function chatComposer(id, label, draft, placeholder = "") {
+  const { help, toggle } = chatEnterLabels();
+  return `<div class="chat-composer">
+    <form id="${id}-form" class="input-line">
+      <textarea id="${id}-input" rows="2" aria-label="${label}" aria-describedby="${id}-enter-help" maxlength="500"${placeholder ? ` placeholder="${placeholder}"` : ""} required>
+${escape(draft)}</textarea>
+      <button type="submit" class="primary">送信</button>
+    </form>
+    <div class="chat-composer-bar small muted">
+      <span id="${id}-enter-help" class="chat-enter-help" aria-live="polite">${help}</span>
+      ${action("toggle-enter-mode", toggle)}
+    </div>
+  </div>`;
+}
+
 function chatPanel(body) {
-  const queued = drafts.get(body.id + "-chat") || "";
   return `<section class="chat-panel" aria-label="チャット">
     <h3>会話履歴</h3>
     <p class="small">送信したメッセージ、提案への選択回答、LLM が OSC 7577 で明示的に送った返信を表示します。通常の端末出力は CLI タブで確認できます。</p>
     <div class="chat-log" id="body-chat-log" role="log" aria-label="指示と最終応答" tabindex="0" data-scroll-end>
       ${body.chat.map(entry => chatMessage(entry, body, activeTeam())).join("")}
     </div>
-    <form id="chat-form" class="input-line">
-      <input id="chat-input" aria-label="割り込み指示" value="${escape(queued)}" maxlength="500" placeholder="例：先に確認手順をまとめて" required>
-      <button type="submit" class="primary">送信</button>
-    </form>
+    ${chatComposer("chat", "割り込み指示", drafts.get(body.id + "-chat") || "", "例：先に確認手順をまとめて")}
   </section>`;
 }
 function activeBriefing(body) {
@@ -2639,23 +2693,32 @@ function briefingPanel(body) {
   </section>`;
 }
 
+const terminalHint = '<span class="terminal-hint">クリックして CLI に直接入力</span>';
+
+function oscSummary(count) {
+  return `OSC 7501 / 7577 バイパス受信ログ（${count}件）`;
+}
+
 function terminalPanel(session, machine = false, writable = true) {
-  const detached = isAttached(session) && writable ? "" : "disabled";
+  const readOnly = writable && isAttached(session) ? "" : "readonly";
   const stopped = machine ? session.status === "stopped" : !bodySessionRunning(session);
+  const { osc } = terminalBuffer(session.id);
   return `${stopped ? '<p class="connection-bar disconnected">セッション停止中</p>' : ""}
     <div class="terminal" role="region" aria-label="端末" data-target="${escape(session.id)}" data-writable="${writable}" data-scroll-end>
       <div class="terminal-content">
         <span class="terminal-metric" aria-hidden="true"></span>
         <div class="terminal-rows"></div>
-        <span class="terminal-cursor" aria-hidden="true" hidden></span>
-        <textarea id="terminal-ime" class="terminal-ime" aria-label="端末への直接入力" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+        <div class="terminal-ime-anchor">
+          <span class="terminal-cursor" aria-hidden="true" hidden></span>
+          <textarea id="terminal-ime" class="terminal-ime" aria-label="端末への直接入力" autocapitalize="off" autocomplete="off" spellcheck="false" ${readOnly}></textarea>
+          <span class="terminal-preedit" aria-hidden="true" hidden></span>
+        </div>
       </div>
     </div>
-    <div class="osc-strip"><strong class="small">OSC 7501 / 7577 バイパス受信ログ</strong><pre role="log">${escape(terminalBuffer(session.id).osc.join("\n") || "制御イベントはまだありません。")}</pre></div>
-    <form id="${machine ? "machine-form" : "terminal-form"}" class="input-line">
-      <input id="terminal-input" aria-label="${machine ? "シェル直接入力" : "生入力"}" value="${escape(drafts.get(session.id + "-pty") || "")}" maxlength="500" ${detached}>
-      <button type="submit" class="primary" ${detached}>送信</button>
-    </form>`;
+    <details class="osc-strip">
+      <summary>${oscSummary(osc.length)}</summary>
+      <pre role="log" tabindex="0">${escape(osc.join("\n") || "制御イベントはまだありません。")}</pre>
+    </details>`;
 }
 
 function machinePanel(machine) {
@@ -2724,7 +2787,7 @@ function renderSecretary() {
     </div>
     ${secretaryView === "pty" ? `
       <div class="secretary-cli">${terminalPanel(secretarySession)}
-        <p class="small" data-pty-status>${ptyStatus(secretarySession)}</p>
+        <div class="statusbar"><span data-pty-status>${ptyStatus(secretarySession)}</span>${terminalHint}</div>
       </div>` : `
       ${state.secretary.notes.map(note => `<p class="small muted">${escape(note)}</p>`).join("")}
       <div class="secretary-queries">
@@ -2733,19 +2796,18 @@ function renderSecretary() {
       </div>
       <div class="chat-log" role="log" aria-label="秘書との会話" tabindex="0">${state.secretary.chat.map(entry =>
         chatMessage(entry)).join("")}</div>
-      <form class="input-line" id="secretary-form">
-        <input id="secretary-input" aria-label="質問・介入依頼" value="${escape(secretaryDraft)}" maxlength="500" required>
-        <button type="submit" class="primary">送信</button>
-      </form>`}
+      ${chatComposer("secretary", "質問・介入依頼", secretaryDraft)}`}
     <p class="secretary-feedback small" role="status"></p>
   </div>`;
   mountTerminal(secretaryPanel, previousTerminal);
+  resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
   if (terminalFocused) secretaryPanel.querySelector(".terminal-ime")?.focus({ preventScroll: true });
 }
 
 function focusSecretary() {
   const log = secretaryPanel.querySelector(".chat-log, .terminal");
   if (log) log.scrollTop = log.scrollHeight;
+  resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
   secretaryPanel.querySelector("#secretary-input, .terminal-ime")?.focus({ preventScroll: true });
 }
 
@@ -3317,7 +3379,10 @@ async function askSecretary(message, fromInput = false) {
     if (fromInput && secretaryDraft === draft) {
       secretaryDraft = "";
       const input = secretaryPanel.querySelector("#secretary-input");
-      if (input) input.value = "";
+      if (input) {
+        input.value = "";
+        resizeChatComposer(input);
+      }
     }
     updateSecretaryChat();
     scheduleRefresh();
@@ -3452,6 +3517,7 @@ function enterTeam(teamId, id, view = "chat") {
 }
 
 const handlers = {
+  "toggle-enter-mode": toggleChatEnterMode,
   "motion": () => {
     state.reducedMotion = !state.reducedMotion;
     savePreferences();
@@ -4093,9 +4159,23 @@ document.addEventListener("click", event => {
   }
 });
 
+document.addEventListener("pointerdown", event => {
+  const toggle = event.target.closest('[data-action="toggle-enter-mode"]');
+  if (toggle?.closest(".chat-composer").contains(document.activeElement) &&
+      document.activeElement.matches("textarea")) event.preventDefault();
+});
+
 document.addEventListener("keydown", event => {
+  const input = event.target;
+  if (input.matches("#chat-input, #secretary-input")) {
+    if (!composingInputs.has(input) && chatEnterSubmits(event, chatEnterMode, macChatKeyboard)) {
+      event.preventDefault();
+      if (!event.repeat) input.form.requestSubmit();
+    }
+    return;
+  }
   const terminal = event.target.closest(".terminal");
-  if (!terminal || !terminalCanWrite(terminal)) return;
+  if (!terminal || composingInputs.has(input) || !terminalCanWrite(terminal)) return;
   const key = event.key.toLowerCase();
   if ((event.ctrlKey || event.metaKey) && (key === "v" || (key === "c" && terminalHasSelection(terminal)))) return;
   const data = terminalKey(event, terminalBuffer(terminal.dataset.target).screen);
@@ -4110,15 +4190,45 @@ document.addEventListener("paste", event => {
   const text = event.clipboardData?.getData("text");
   if (!terminal || !text) return;
   event.preventDefault();
-  const data = text.replace(/\r?\n/g, "\r");
+  const data = text.replace(/\r\n|\n/g, "\r");
   const { bracketedPaste } = terminalBuffer(terminal.dataset.target).screen;
   sendTerminalInput(terminal, bracketedPaste ? "\x1b[200~" + data + "\x1b[201~" : data);
 });
 
+document.addEventListener("compositionstart", event => {
+  const input = event.target;
+  if (!input.matches(".terminal-ime, #chat-input, #secretary-input")) return;
+  composingInputs.add(input);
+  if (input.matches(".terminal-ime")) {
+    const terminal = input.closest(".terminal");
+    terminal.scrollTop = terminal.scrollHeight;
+  }
+});
+
+document.addEventListener("compositionupdate", event => {
+  if (!event.target.matches(".terminal-ime")) return;
+  const preedit = event.target.nextElementSibling;
+  preedit.textContent = event.data;
+  preedit.hidden = !event.data;
+});
+
+document.addEventListener("compositionend", event => {
+  const input = event.target;
+  composingInputs.delete(input);
+  if (!input.matches(".terminal-ime")) return;
+  input.nextElementSibling.hidden = true;
+  input.nextElementSibling.textContent = "";
+  input.value = "";
+  if (event.data) sendTerminalInput(input.closest(".terminal"), event.data);
+});
+
 document.addEventListener("input", event => {
   const input = event.target;
-  if (!input.matches(".terminal-ime") || event.isComposing) return;
-  if (input.value) sendTerminalInput(input.closest(".terminal"), input.value);
+  if (!input.matches(".terminal-ime") || event.isComposing || composingInputs.has(input)) return;
+  // The compositionend handler sends the committed text.
+  if (input.value && !["insertCompositionText", "insertFromComposition"].includes(event.inputType)) {
+    sendTerminalInput(input.closest(".terminal"), input.value);
+  }
   input.value = "";
 });
 
@@ -4152,11 +4262,8 @@ document.addEventListener("input", event => {
   if (field === search) renderSearch();
   if (field.id === "slot-text") drafts.set(activeAgent().id + "-" + slotIndex, field.value);
   if (field.id === "chat-input") drafts.set(activeBody().id + "-chat", field.value);
-  if (field.id === "terminal-input") {
-    const session = secretaryPanel.contains(field) ? secretarySession : activeMachine() || activeBody();
-    if (session) drafts.set(session.id + "-pty", field.value);
-  }
   if (field.id === "secretary-input") secretaryDraft = field.value;
+  if (field.matches("#chat-input, #secretary-input")) resizeChatComposer(field);
   if (field.id === "model") {
     const agent = activeAgent();
     modelDrafts.set(agent.id, field.value);
@@ -4164,6 +4271,10 @@ document.addEventListener("input", event => {
     document.querySelector("#execution-command").textContent = command({ ...agent, cli_preview: "", model: field.value });
   }
   if (field.name === "briefingOption") drafts.set(field.closest("[data-briefing]").dataset.briefing + "-option", Number(field.value));
+});
+
+window.addEventListener("resize", () => {
+  document.querySelectorAll("#chat-input, #secretary-input").forEach(resizeChatComposer);
 });
 
 document.addEventListener("change", async event => {
@@ -4220,10 +4331,6 @@ screen.addEventListener("submit", async event => {
     return;
   }
   const body = activeBody();
-  if (form.id === "terminal-form" || form.id === "machine-form") {
-    submitTerminal(form);
-    return;
-  }
   if (!body) return;
   if (form.id === "briefing-form") {
     const briefing = activeBriefing(body);
@@ -4237,7 +4344,9 @@ screen.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "chat-form") {
-    const value = form.querySelector("#chat-input").value;
+    const input = form.querySelector("#chat-input");
+    if (composingInputs.has(input)) return;
+    const value = input.value;
     const message = value.trim();
     if (!message) return;
     const key = body.id + "-chat";
@@ -4252,10 +4361,10 @@ secretaryPanel.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target;
   if (form.id === "secretary-form") {
-    const question = form.querySelector("#secretary-input").value;
+    const input = form.querySelector("#secretary-input");
+    if (composingInputs.has(input)) return;
+    const question = input.value;
     if (question.trim()) askSecretary(question, true);
-  } else if (form.id === "terminal-form") {
-    submitTerminal(form);
   } else if (form.id === "secretary-persona-form" && !secretaryBusy) {
     const persona_id = form.querySelector("#secretary-persona").value;
     const workdir = form.elements.workdir.value;

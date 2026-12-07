@@ -151,36 +151,86 @@ test("direct keys encode VT input and respect application cursor and modifiers",
   assert.equal(key("c", { ctrlKey: true }), "\x03");
   assert.equal(key("d", { ctrlKey: true }), "\x04");
   assert.equal(key("界"), "界");
+  assert.equal(key("Enter", { isComposing: true }), undefined);
+  assert.equal(key("Enter", { keyCode: 229 }), undefined);
   terminal.feed("\x1b[?1h");
   assert.equal(key("ArrowUp"), "\x1bOA");
 });
 
-test("the CLI form sends text and Enter separately and supports an empty submission", () => {
+test("terminal IME previews composition and sends confirmed text once", () => {
+  const handlers = new Map();
   const packets = [];
-  const timers = [];
-  const element = { dataset: { target: "body-test" } };
-  const submitCode = script.slice(script.indexOf("let terminalSubmission;"), script.indexOf("function bodySessionRunning"));
-  const submit = runInNewContext(submitCode + "\nsubmitTerminal", {
-    activeTerminal: () => element,
-    terminalCanWrite: () => true,
-    sendTerminalInput: (_, data) => { packets.push(data); return true; },
-    ptyRevision: 1,
-    isAttached: ({ id }) => id === element.dataset.target,
-    sendWS: ({ data }) => packets.push(data),
-    setTimeout: (callback, delay) => timers.push({ callback, delay }),
-    syncPTY: () => {},
-    updateConnection: () => {},
-    drafts: new Map()
+  const composingInputs = new WeakSet();
+  const terminal = { scrollHeight: 100, scrollTop: 0 };
+  const preedit = { hidden: true, textContent: "" };
+  const input = { matches: () => true, closest: () => terminal, nextElementSibling: preedit, value: "" };
+  const composition = script.slice(
+    script.indexOf('document.addEventListener("compositionstart"'),
+    script.indexOf('modalForm.addEventListener("submit"')
+  );
+  runInNewContext(composition, {
+    document: { addEventListener: (type, handler) => handlers.set(type, handler) },
+    composingInputs,
+    sendTerminalInput: (_, data) => packets.push(data)
   });
-  const input = { value: "command", focus() {} };
-  const form = { querySelector: () => input };
-  submit(form);
-  assert.deepEqual(packets, ["command"]);
-  assert.equal(timers[0].delay, 100);
+  const dispatch = (type, fields = {}) => handlers.get(type)({ target: input, ...fields });
+
+  dispatch("compositionstart");
+  dispatch("compositionupdate", { data: "にほん" });
+  assert.equal(composingInputs.has(input), true);
+  assert.equal(preedit.hidden, false);
+  assert.equal(preedit.textContent, "にほん");
+  input.value = "にほん";
+  dispatch("input", { isComposing: true });
+  assert.deepEqual(packets, []);
+
+  dispatch("compositionend", { data: "日本" });
+  input.value = "日本";
+  dispatch("input", { inputType: "insertCompositionText" });
+  assert.equal(composingInputs.has(input), false);
+  assert.equal(preedit.hidden, true);
   assert.equal(input.value, "");
-  timers.shift().callback();
-  assert.deepEqual(packets, ["command", "\r"]);
-  submit(form);
-  assert.deepEqual(packets, ["command", "\r", "\r"]);
-  assert.equal(timers.length, 0);
+  assert.deepEqual(packets, ["日本"]);
+
+  dispatch("compositionstart");
+  dispatch("compositionend", { data: "" });
+  assert.deepEqual(packets, ["日本"]);
+});
+
+const chatKeys = script.slice(script.indexOf("function chatEnterSubmits"), script.indexOf("const macChatKeyboard"));
+const { chatEnterSubmits, nextChatEnterMode } = runInNewContext(
+  chatKeys + "\n({ chatEnterSubmits, nextChatEnterMode });"
+);
+const enter = (mode, modifiers = {}, mac = false) =>
+  chatEnterSubmits({ key: "Enter", ...modifiers }, mode, mac);
+
+test("the chat Enter toggle switches in both directions", () => {
+  assert.equal(nextChatEnterMode("enter-send"), "ctrl-enter-send");
+  assert.equal(nextChatEnterMode("ctrl-enter-send"), "enter-send");
+});
+
+test("enter-send submits with Enter and leaves Shift+Enter for a newline", () => {
+  assert.equal(enter("enter-send"), true);
+  assert.equal(enter("enter-send", { shiftKey: true }), false);
+  assert.equal(enter("enter-send", { ctrlKey: true }), false);
+  assert.equal(enter("enter-send", { metaKey: true }, true), false);
+});
+
+test("ctrl-enter-send leaves Enter for a newline and accepts Command on macOS", () => {
+  assert.equal(enter("ctrl-enter-send"), false);
+  assert.equal(enter("ctrl-enter-send", { shiftKey: true }), false);
+  assert.equal(enter("ctrl-enter-send", { ctrlKey: true }), true);
+  assert.equal(enter("ctrl-enter-send", { ctrlKey: true }, true), true);
+  assert.equal(enter("ctrl-enter-send", { metaKey: true }), false);
+  assert.equal(enter("ctrl-enter-send", { metaKey: true }, true), true);
+  assert.equal(enter("ctrl-enter-send", { ctrlKey: true, shiftKey: true }), false);
+});
+
+test("neither chat mode submits during IME composition or on another key", () => {
+  for (const modifiers of [{ isComposing: true }, { keyCode: 229 }]) {
+    assert.equal(enter("enter-send", modifiers), false);
+    assert.equal(enter("ctrl-enter-send", { ...modifiers, ctrlKey: true }), false);
+    assert.equal(enter("ctrl-enter-send", { ...modifiers, metaKey: true }, true), false);
+  }
+  assert.equal(enter("enter-send", { key: "a" }), false);
 });
