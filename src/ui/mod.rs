@@ -22,7 +22,7 @@ use ws::WsHub;
 pub(crate) use settings::workspace_status;
 
 const GYUMU_VERSION: &str = env!("CARGO_PKG_VERSION");
-const UI_VERSION: &str = "0.1.0";
+const UI_VERSION: &str = "0.1.1";
 const INDEX: &str = include_str!("index.html");
 
 fn embedded_icon_gif(path: &str) -> Option<&'static [u8]> {
