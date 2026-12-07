@@ -19,6 +19,8 @@ use crate::core::error::{GyumuError, Result};
 use settings::Settings;
 use ws::WsHub;
 
+pub(crate) use settings::workspace_status;
+
 const GYUMU_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UI_VERSION: &str = "0.1.0";
 const INDEX: &str = include_str!("index.html");
@@ -57,6 +59,30 @@ const HEADER_LIMIT: usize = 16 * 1024;
 const BODY_LIMIT: usize = 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or_default();
+        encoded.push(char::from(BASE64[(first >> 2) as usize]));
+        encoded.push(char::from(
+            BASE64[(((first & 3) << 4) | (second >> 4)) as usize],
+        ));
+        let third = chunk.get(2).copied().unwrap_or_default();
+        encoded.push(if chunk.len() > 1 {
+            char::from(BASE64[(((second & 15) << 2) | (third >> 6)) as usize])
+        } else {
+            '='
+        });
+        encoded.push(if chunk.len() == 3 {
+            char::from(BASE64[(third & 63) as usize])
+        } else {
+            '='
+        });
+    }
+    encoded
+}
 
 pub(crate) fn serve(
     project_root: &Path,
@@ -470,21 +496,43 @@ fn handle(
         Value::Null
     };
     let settings = settings.lock().unwrap();
-    let value = settings
+    let mut retired = Vec::new();
+    let mut value = settings
         .route(&method, &path, body, |target, message| {
+            if target == crate::profile::SECRETARY_ID
+                && let Err(error) = pty_hub.ensure_running(&settings, target, &mut retired)
+            {
+                tracing::warn!("Could not start secretary PTY: {error}");
+                return false;
+            }
             pty_hub.send_workspace_chat(target, message)
         })
         .map_err(error_response)?;
-    let retired = if changes && value["delivered"] != false {
-        let retired = settings
-            .live_pty_targets()
-            .map(|live| pty_hub.remove_stopped(&live))
-            .unwrap_or_default();
+    if changes && value["delivered"] != false {
+        let secretary_changed =
+            method == "PUT" && path == "/api/secretary" && value["persona_changed"] == true;
+        if let Ok(mut live) = settings.live_pty_targets() {
+            if secretary_changed {
+                live.remove(crate::profile::SECRETARY_ID);
+            }
+            if method == "POST"
+                && path.ends_with("/generation")
+                && let Some(id) = value["id"].as_str()
+            {
+                live.remove(id);
+            }
+            retired.extend(pty_hub.remove_stopped(&live));
+        }
+        if secretary_changed {
+            let started =
+                pty_hub.ensure_running(&settings, crate::profile::SECRETARY_ID, &mut retired);
+            if let Err(error) = &started {
+                tracing::warn!("Could not restart secretary PTY: {error}");
+            }
+            value["started"] = json!(started.is_ok());
+        }
         hub.changed(&method, &path);
-        retired
-    } else {
-        Vec::new()
-    };
+    }
     drop(settings);
     for session in retired {
         session.join();

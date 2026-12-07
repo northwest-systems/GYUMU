@@ -22,6 +22,7 @@ allow_auto_split = false
 allow_inline_shell = false
 allow_subagents = false
 allow_shell_launch = false
+allow_workspace_read = false
 allow_rebirth = true
 allow_memory_candidates = true
 allow_automatic_memory_promotion = false

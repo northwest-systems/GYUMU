@@ -11,6 +11,12 @@ pub const DEFAULT_COMMON_MD: &str = include_str!("../../templates/default/COMMON
 pub const DEFAULT_SOUL_MD: &str = include_str!("../../templates/default/SOUL.md");
 pub const DEFAULT_MEMORY_MD: &str = include_str!("../../templates/default/MEMORY.md");
 pub const DEFAULT_PROFILE_TOML: &str = include_str!("../../templates/default/profile.toml");
+pub(crate) const SECRETARY_ID: &str = "secretary";
+const SECRETARY_COMMON_MD: &str = "\
+あなたは GYUMU の秘書LLMです。チームを横断して稼働状況、通知、保留中のボディを確認し、必要な対応を利用者に案内してください。\n\
+最新サマリーは毎ターン渡されません。必要なときだけ、自身の allow_workspace_read 権限でワークスペースの現在の状況を観測してください。\n";
+const SECRETARY_SOUL_MD: &str = "\
+利用者の問いに簡潔に答え、観測した事実と提案を区別してください。保留中のボディには、該当チームと対象ボディを示し、再開や確認など利用者が取れる介入を案内してください。\n";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileConfig {
@@ -104,6 +110,8 @@ pub struct PolicyConfig {
     pub allow_subagents: bool,
     #[serde(default)]
     pub allow_shell_launch: bool,
+    #[serde(default)]
+    pub allow_workspace_read: bool,
     #[serde(default = "default_true")]
     pub allow_rebirth: bool,
     #[serde(default = "default_true")]
@@ -122,6 +130,7 @@ impl Default for PolicyConfig {
             allow_inline_shell: false,
             allow_subagents: false,
             allow_shell_launch: false,
+            allow_workspace_read: false,
             allow_rebirth: true,
             allow_memory_candidates: true,
             allow_automatic_memory_promotion: false,
@@ -206,15 +215,36 @@ impl ProfileStore {
     }
 
     pub fn ensure_default(&self) -> Result<()> {
-        let dir = self.profile_path(&ProfileId::default_profile())?;
+        self.ensure_builtin(
+            &ProfileId::default_profile(),
+            [
+                ("profile.toml", DEFAULT_PROFILE_TOML),
+                ("COMMON.md", DEFAULT_COMMON_MD),
+                ("SOUL.md", DEFAULT_SOUL_MD),
+                ("MEMORY.md", DEFAULT_MEMORY_MD),
+            ],
+        )?;
+        let secretary = ProfileId::parse(SECRETARY_ID)?;
+        let mut config: ProfileConfig = toml::from_str(DEFAULT_PROFILE_TOML)?;
+        config.name = "秘書LLM".into();
+        config.avatar = Some("manager".into());
+        config.policy.allow_workspace_read = true;
+        self.ensure_builtin(
+            &secretary,
+            [
+                ("profile.toml", &toml::to_string_pretty(&config)?),
+                ("COMMON.md", SECRETARY_COMMON_MD),
+                ("SOUL.md", SECRETARY_SOUL_MD),
+                ("MEMORY.md", DEFAULT_MEMORY_MD),
+            ],
+        )
+    }
+
+    fn ensure_builtin(&self, id: &ProfileId, documents: [(&str, &str); 4]) -> Result<()> {
+        let dir = self.profile_path(id)?;
         fs::create_dir_all(&dir)?;
         initialize_dirs(&dir)?;
-        for (name, text) in [
-            ("profile.toml", DEFAULT_PROFILE_TOML),
-            ("COMMON.md", DEFAULT_COMMON_MD),
-            ("SOUL.md", DEFAULT_SOUL_MD),
-            ("MEMORY.md", DEFAULT_MEMORY_MD),
-        ] {
+        for (name, text) in documents {
             let path = checked_child(&dir, name)?;
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut file) => file.write_all(text.as_bytes())?,

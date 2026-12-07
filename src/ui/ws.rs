@@ -259,25 +259,7 @@ pub(super) fn accept_key(key: &str) -> Option<String> {
         return None;
     }
     let digest = sha1(&[bytes, GUID].concat());
-    let mut encoded = String::with_capacity(28);
-    for chunk in digest.chunks(3) {
-        let first = chunk[0];
-        let second = chunk[1];
-        encoded.push(char::from(BASE64[(first >> 2) as usize]));
-        encoded.push(char::from(
-            BASE64[(((first & 3) << 4) | (second >> 4)) as usize],
-        ));
-        let third = chunk.get(2).copied().unwrap_or_default();
-        encoded.push(char::from(
-            BASE64[(((second & 15) << 2) | (third >> 6)) as usize],
-        ));
-        encoded.push(if chunk.len() == 3 {
-            char::from(BASE64[(third & 63) as usize])
-        } else {
-            '='
-        });
-    }
-    Some(encoded)
+    Some(super::encode_base64(&digest))
 }
 
 fn sha1(input: &[u8]) -> [u8; 20] {

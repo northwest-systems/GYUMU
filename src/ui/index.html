@@ -330,7 +330,10 @@ dialog#secretary-panel[open] {
 }
 .secretary-panel::backdrop { background: rgba(9,15,24,.48); }
 .secretary-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-.secretary-content > :not(.chat-log) { flex: none; }
+.secretary-content > :not(.chat-log):not(.secretary-cli) { flex: none; }
+.secretary-cli { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.secretary-cli .terminal { min-height: 0; }
+.secretary-feedback:empty { display: none; }
 .secretary-queries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .secretary-queries button { width: 100%; height: 32px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .secretary-panel .panel-title, #modal-form > .panel-title { justify-content: space-between; }
@@ -528,14 +531,14 @@ const slots = [
 const providers = {
   codex: ["gpt-5.3-codex", "gpt-5.2-codex"],
   claude: ["sonnet", "opus"],
-  agy: ["gemini-3-pro", "gemini-3-flash"],
-  mock: []
+  agy: ["gemini-3-pro", "gemini-3-flash"]
 };
 const executionPermissions = {
   allow_shell_launch: "独立シェル起動",
   allow_inline_shell: "インラインシェル",
   allow_subagents: "サブエージェント",
-  allow_auto_split: "自動分岐"
+  allow_auto_split: "自動分岐",
+  allow_workspace_read: "チーム状況・通知参照"
 };
 const statuses = {
   ask: "確認待ち (ask)",
@@ -581,14 +584,13 @@ try {
 const state = {
   tab: "home", teams: [], agents: [], library: { skills: [], tools: [], machines: [] },
   icons: iconSettings.icons, reducedMotion: Boolean(iconSettings.reducedMotion),
-  secretary: { chat: [], notes: [] }, unread: 0, loaded: false
+  secretary: { persona_id: "secretary", chat: [], notes: [] }, unread: 0, loaded: false
 };
 const selectedSessions = new Map();
 const personaNotes = new Map();
 const policyDrafts = new Map();
 const terminals = new Map();
 const oscUnread = new Map();
-const startupOsc = [];
 const modelDrafts = new Map();
 const modelTimers = new Map();
 let slotIndex = 0;
@@ -602,6 +604,8 @@ let ptyAttachment;
 let ptyFailure;
 let permissionPage = 0;
 let machineActor = "operator";
+const secretarySession = { id: "secretary", status: "running" };
+let secretaryView = "chat";
 let secretaryDraft = "";
 let secretaryBusy = false;
 let modalHandler;
@@ -773,7 +777,9 @@ function reportError(error, actionLabel = "処理") {
 
 function normalizePersona(summary) {
   return {
-    ...summary, provider: summary.provider ?? "mock", model: summary.model ?? "",
+    ...summary, provider: Object.hasOwn(providers, summary.provider) ? summary.provider : "codex",
+    cli_preview: Object.hasOwn(providers, summary.provider) ? summary.cli_preview : "",
+    model: summary.model ?? "",
     icon: iconSettings.selections?.[summary.id] ?? summary.avatar ?? "base",
     notes: personaNotes.get(summary.id),
     skills: (summary.equipped_skill_ids ?? []).filter(id => libraryItem("skills", id)),
@@ -800,6 +806,14 @@ function applyWorkspace(data) {
     ...item, name: item.name ?? item.id, description: item.description ?? "",
     whenToUse: item.when_to_use ?? "", type: item.kind ?? "CLI", oscRule: item.osc_rule ?? item.oscRule
   }))]));
+  const notificationDetails = data.notification_details ?? [];
+  oscUnread.clear();
+  for (const { target, payload } of notificationDetails) {
+    const machine = data.teams.flatMap(team => team.machines).find(item => item.id === target);
+    const rule = machineOscRules.get(target) ?? machine?.osc_rule ?? machine?.oscRule
+      ?? (machine && state.library.machines.find(template => template.command === machine.command)?.oscRule);
+    if (matchesOscRule(rule, payload)) oscUnread.set(target, (oscUnread.get(target) ?? 0) + 1);
+  }
   state.teams = data.teams.map(team => {
     const bodies = team.bodies.map(body => {
       const storedIds = new Set(body.chat.map(entry => entry.id));
@@ -829,12 +843,11 @@ function applyWorkspace(data) {
   state.secretary = data.secretary;
   state.unread = data.unread_notifications;
   const targets = new Set(state.teams.flatMap(team => [...team.bodies, ...team.machines].map(item => item.id)));
-  for (const id of oscUnread.keys()) if (!targets.has(id)) oscUnread.delete(id);
+  for (const id of oscUnread.keys()) if (id !== secretarySession.id && !targets.has(id)) oscUnread.delete(id);
   if (!activeTeam()) state.activeTeam = state.teams[0]?.id;
   if (!activeAgent()) state.activeAgent = state.agents[0]?.id;
   if (!activeTeam()?.bodies.some(body => body.id === machineActor)) machineActor = "operator";
   state.loaded = true;
-  for (const { target, payload } of startupOsc.splice(0)) countOscNotification(target, payload);
 }
 
 async function refreshWorkspace() {
@@ -845,7 +858,11 @@ async function refreshWorkspace() {
     applyWorkspace(data);
     render(undefined, true);
     if (state.tab === "agents") await loadPersonaNotes(activeAgent(), serial);
-    if (secretaryPanel.open && !secretaryBusy) updateSecretaryChat();
+    if (secretaryPanel.open && !secretaryBusy) {
+      const select = secretaryPanel.querySelector("#secretary-persona");
+      if (select?.value !== state.secretary.persona_id) renderSecretary();
+      else updateSecretaryChat();
+    }
     refreshDiffComments();
   } catch (error) {
     if (serial === refreshSerial) reportError(error, "ワークスペースの取得");
@@ -936,7 +953,8 @@ function syncPTY() {
     !document.hidden && !modal.open && !secretaryPanel.open;
   const machine = visible ? activeMachine() : undefined;
   const body = visible && !machine && bodyView === "pty" ? activeBody() : undefined;
-  const target = machine && machine.status !== "stopped" && machineAccess(machine) !== "none" ? machine.id :
+  const target = secretaryCliVisible() && !document.hidden ? secretarySession.id :
+    machine && machine.status !== "stopped" && machineAccess(machine) !== "none" ? machine.id :
     body && bodySessionRunning(body) ? body.id : undefined;
   if (target === ptyTarget) return false;
   if (ptyTarget) sendWS({ type: "pty.detach" });
@@ -954,21 +972,25 @@ function ptyStatus(session) {
     ptyTarget && session?.id === ptyTarget ? "PTY: ATTACHING" : "PTY: detached";
 }
 
+function secretaryCliVisible() {
+  return secretaryPanel.open && secretaryView === "pty";
+}
+
 function updateConnection() {
-  const session = activeMachine() || activeBody();
-  const status = screen.querySelector("[data-ws-status]");
+  const cli = secretaryCliVisible();
+  const root = cli ? secretaryPanel : screen;
+  const session = cli ? secretarySession : activeMachine() || activeBody();
+  const status = root.querySelector("[data-ws-status]");
   if (status) status.textContent = "WS: " + wsStatus;
-  const pty = screen.querySelector("[data-pty-status]");
+  const pty = root.querySelector("[data-pty-status]");
   if (pty) pty.textContent = ptyStatus(session);
-  const writable = isAttached(session) && (!activeMachine() || machineAccess(session) === "operate");
-  screen.querySelectorAll("#terminal-input, #terminal-form button, #machine-form button")
+  const writable = isAttached(session) && (cli || !activeMachine() || machineAccess(session) === "operate");
+  root.querySelectorAll("#terminal-input, #terminal-form button, #machine-form button")
     .forEach(input => { input.disabled = !writable; });
-  const oscTest = screen.querySelector('[data-action="machine-osc"]');
-  if (oscTest) oscTest.disabled = !writable;
 }
 
 function resizePTY() {
-  const terminal = screen.querySelector(".terminal");
+  const terminal = (secretaryCliVisible() ? secretaryPanel : screen).querySelector(".terminal");
   if (!ptyAttachment || ptyAttachment !== ptyTarget || !terminal?.clientWidth) return;
   const style = getComputedStyle(terminal);
   const fontSize = parseFloat(style.fontSize);
@@ -994,20 +1016,6 @@ function scheduleRefresh() {
     if (writePending) scheduleRefresh();
     else refreshWorkspace();
   }, 120);
-}
-
-function countOscNotification(target, payload) {
-  const machine = state.teams.flatMap(team => team.machines).find(item => item.id === target);
-  if (!matchesOscRule(machineOscRules.get(target) ?? machine?.oscRule, payload)) return;
-  oscUnread.set(target, (oscUnread.get(target) ?? 0) + 1);
-  if (machine) machine.unread++;
-  updateNotifications();
-  if (machine && state.tab === "party" && activeMachine()?.id === target && !modal.open) {
-    const actions = screen.querySelector(".machine-actions");
-    if (actions && !actions.querySelector('[data-action="machine-read"]')) {
-      actions.insertAdjacentHTML("beforeend", iconAction("machine-read", "check", "OSC 7501 新着を確認"));
-    }
-  }
 }
 
 function onSocketMessage(event) {
@@ -1043,17 +1051,25 @@ function onSocketMessage(event) {
       break;
     case "pty.detached":
       if (target === ptyAttachment) ptyAttachment = undefined;
-      if (target === ptyTarget && message.reason === "session_stopped") ptyFailure = "ERROR";
+      if (target === ptyTarget && message.reason === "session_stopped") {
+        terminals.delete(target);
+        ptyTarget = undefined;
+        scheduleRefresh();
+      }
       updateConnection();
       break;
     case "pty.out": {
       if (target !== ptyTarget) break;
       const buffer = terminalBuffer(target);
       buffer.output = ((message.snapshot ? "" : buffer.output) + message.data).slice(-262144);
-      updateLog(screen.querySelector(".terminal"), buffer.output || "端末出力はまだありません。");
+      updateLog((secretaryCliVisible() ? secretaryPanel : screen).querySelector(".terminal"), buffer.output || "端末出力はまだありません。");
       break;
     }
     case "chat.reply": {
+      if (target === secretarySession.id) {
+        scheduleRefresh();
+        break;
+      }
       const body = findBody(target);
       if (!body) {
         scheduleRefresh();
@@ -1078,16 +1094,12 @@ function onSocketMessage(event) {
       const { osc } = terminalBuffer(target);
       osc.push(protocol + "  " + message.payload);
       if (osc.length > 100) osc.shift();
-      if (state.tab === "party" && target === (activeMachine() || activeBody())?.id) {
+      if (secretaryCliVisible() && target === secretarySession.id) {
+        updateLog(secretaryPanel.querySelector(".osc-strip pre"), osc.join("\n"));
+      } else if (state.tab === "party" && target === (activeMachine() || activeBody())?.id) {
         updateLog(screen.querySelector(".osc-strip pre"), osc.join("\n"));
       }
-      if (protocol === "7501") {
-        if (state.loaded) countOscNotification(target, message.payload);
-        else {
-          startupOsc.push({ target, payload: message.payload });
-          if (startupOsc.length > 100) startupOsc.shift();
-        }
-      }
+      if (protocol === "7501") scheduleRefresh();
       break;
     }
     case "pty.error":
@@ -1095,7 +1107,8 @@ function onSocketMessage(event) {
         ptyAttachment = undefined;
         ptyFailure = "ERROR";
         updateConnection();
-        announce("端末を操作できませんでした。 " + message.message);
+        if (secretaryCliVisible()) secretaryFeedback("端末を操作できませんでした。 " + message.message);
+        else announce("端末を操作できませんでした。 " + message.message);
       }
       break;
   }
@@ -1121,7 +1134,7 @@ function command(agent) {
   if (agent.cli_preview) return agent.cli_preview;
   const model = (agent.model ?? "").trim();
   const argument = /^[\w./:-]+$/.test(model) ? model : "'" + model.replace(/'/g, "'\\''") + "'";
-  return (agent.provider ?? "—") + (model ? " --model " + argument : "");
+  return (agent.provider ?? "codex") + (model ? " --model " + argument : "");
 }
 
 function usageCondition(item) {
@@ -1153,7 +1166,6 @@ const utilityIcons = {
   machine: '<path d="M2.5 3.5h13v9h-13zM9 12.5V15m-4 0h8M4.5 6l2 2-2 2m4 0h4"/>',
   status: '<path d="M2 5.5h13m-3-3 3 3-3 3M16 12.5H3m3-3-3 3 3 3"/>',
   generation: '<path d="M14.5 7A5.7 5.7 0 1 0 15 11M15 2.5V7h-4.5"/>',
-  osc: '<path d="M1 9.5h4l2-4 2 8 2-4h6"/>',
   check: '<path d="m3.5 9 3.5 3.5L15 5"/>',
   copy: '<path d="M6.5 6.5h8v8h-8zM11.5 6.5v-3h-8v8h3"/>',
   delete: '<path d="M3 4.5h12M7 4.5v-2h4v2M5 6v9h8V6M7.5 7v6m3-6v6"/>',
@@ -1238,6 +1250,10 @@ function roster(team, type, home = false) {
   </div>`;
 }
 
+function emptyTeams() {
+  return `<p class="empty">チームがありません。 ${action("add-team", "＋新規作成")}</p>`;
+}
+
 function homeScreen() {
   const bodyRows = Math.max(0, ...state.teams.map(team => team.bodies.length));
   return `<div class="page-title"><h1>全チーム</h1><span class="small count">${state.teams.length} チーム</span></div>
@@ -1246,7 +1262,7 @@ function homeScreen() {
         ${action("open-team", "チームへ入る ▶", `data-team="${escape(team.id)}" aria-label="${escape(team.name)}のチームへ入る"`)}
       </div>
       ${roster(team, "body", true)}${roster(team, "machine", true)}
-    </section>`).join("")}</div>`;
+    </section>`).join("") || emptyTeams()}</div>`;
 }
 
 function gauge(label, percentage, detail) {
@@ -1288,7 +1304,15 @@ function renderChrome() {
   const teamScroll = teamTree.scrollTop;
   teamTree.innerHTML = state.teams.map(team =>
     action("open-team", `<span class="button-label">${escape(team.name)}</span>`, `data-team="${escape(team.id)}" aria-pressed="${state.tab === "party" && team.id === state.activeTeam}"`)).join("");
+  if (state.loaded && !state.teams.length) teamTree.innerHTML = '<p class="empty small">チームがありません。</p>';
   teamTree.scrollTop = teamScroll;
+  const secretaryIcon = state.agents.find(agent => agent.id === state.secretary.persona_id)?.icon
+    ?? (state.secretary.persona_id === secretarySession.id ? "manager" : "base");
+  const trigger = secretary.querySelector("button");
+  if (trigger.dataset.avatar !== secretaryIcon || trigger.querySelector(".sprite").innerHTML !== spriteArt(secretaryIcon)) {
+    trigger.querySelector(".sprite").innerHTML = spriteArt(secretaryIcon);
+    trigger.dataset.avatar = secretaryIcon;
+  }
   updateNotifications();
   const summary = ["bodies", "machines"].map((key, index) => {
     const items = state.teams.flatMap(team => team[key]);
@@ -1490,7 +1514,7 @@ function agentsScreen() {
         </div>
         ${meters(agent)}
         <div class="provider-grid">
-          <label class="field">プロバイダー<select id="provider">${[...new Set([...Object.keys(providers), agent.provider])].map(provider =>
+          <label class="field">プロバイダー<select id="provider">${Object.keys(providers).map(provider =>
             `<option ${provider === agent.provider ? "selected" : ""}>${escape(provider)}</option>`).join("")}</select></label>
           <div class="field"><label for="model">モデル</label><div class="model-combo">
             <input id="model" autocomplete="off" value="${escape(modelDrafts.get(agent.id) ?? agent.model)}" maxlength="80" placeholder="既定モデル" role="combobox" aria-expanded="false" aria-controls="model-menu">
@@ -1529,7 +1553,7 @@ function connectionStatus(team, body, machine) {
 
 function partyScreen() {
   const team = activeTeam();
-  if (!team) return connectionStatus();
+  if (!team) return emptyTeams() + connectionStatus();
   const body = activeBody();
   const machine = activeMachine();
   return `<div class="page-title"><h1 title="${escape(team.name)}">${escape(team.name)}</h1>
@@ -1857,8 +1881,7 @@ function machinePanel(machine) {
     <div class="actions machine-actions">
       ${renameButton("machine")}
       ${sessionSlots(machine, false)}
-      ${machineActor === "operator" ? `${iconAction("machine-osc", "osc", "OSCテスト受信")}
-      ${iconAction("machine-status", "status", "機械の稼働状態を切替")}
+      ${machineActor === "operator" ? `${iconAction("machine-status", "status", "機械の稼働状態を切替")}
       ${deleteButton("machine", "機械")}
       ${machine.unread ? iconAction("machine-read", "check", "OSC 7501 新着を確認") : ""}` : ""}
     </div>
@@ -1894,26 +1917,48 @@ function machineAccess(machine) {
 }
 
 function renderSecretary() {
+  const personas = state.agents.map(agent =>
+    `<option value="${escape(agent.id)}" ${agent.id === state.secretary.persona_id ? "selected" : ""}>${escape(agent.name)}（${escape(agent.id)}）</option>`).join("");
+  const currentMissing = !state.agents.some(agent => agent.id === state.secretary.persona_id);
   secretaryPanel.innerHTML = `<div class="window-content secretary-content">
     <div class="panel-title"><h2 id="secretary-title">秘書LLM</h2>${iconAction("secretary-close", "close", "閉じる")}</div>
-    ${state.secretary.notes.map(note => `<p class="small muted">${escape(note)}</p>`).join("")}
-    <div class="secretary-queries">
-      ${action("secretary-query", "今止まっているチームは？", 'data-value="stalled"')}
-      ${action("secretary-query", "保留中のボディを教えて", 'data-value="blocked"')}
-    </div>
-    <div class="chat-log" role="log" aria-label="秘書との会話" tabindex="0">${state.secretary.chat.map(entry =>
-      chatMessage(entry)).join("")}</div>
-    <form class="input-line" id="secretary-form">
-      <input id="secretary-input" aria-label="質問・介入依頼" value="${escape(secretaryDraft)}" placeholder="例：コード探偵-Aに確認を依頼" maxlength="500" required>
-      <button type="submit" class="primary">送信</button>
+    <form class="input-line" id="secretary-persona-form">
+      <label for="secretary-persona">担当エージェント格</label>
+      <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
+      <button type="submit" ${!personas ? "disabled" : ""}>保存</button>
     </form>
+    <div class="tabs" role="group" aria-label="秘書との対話">
+      ${tabButton("secretary-view", "チャット", secretaryView === "chat", "chat")}
+      ${tabButton("secretary-view", "CLI", secretaryView === "pty", "pty")}
+    </div>
+    ${secretaryView === "pty" ? `
+      <div class="secretary-cli">${terminalPanel(secretarySession)}
+        <p class="small" data-pty-status>${ptyStatus(secretarySession)}</p>
+      </div>` : `
+      ${state.secretary.notes.map(note => `<p class="small muted">${escape(note)}</p>`).join("")}
+      <div class="secretary-queries">
+        ${action("secretary-query", "今止まっているチームは？")}
+        ${action("secretary-query", "保留中のボディを教えて")}
+      </div>
+      <div class="chat-log" role="log" aria-label="秘書との会話" tabindex="0">${state.secretary.chat.map(entry =>
+        chatMessage(entry)).join("")}</div>
+      <form class="input-line" id="secretary-form">
+        <input id="secretary-input" aria-label="質問・介入依頼" value="${escape(secretaryDraft)}" maxlength="500" required>
+        <button type="submit" class="primary">送信</button>
+      </form>`}
+    <p class="secretary-feedback small" role="status"></p>
   </div>`;
 }
 
 function focusSecretary() {
-  const log = secretaryPanel.querySelector(".chat-log");
-  log.scrollTop = log.scrollHeight;
-  secretaryPanel.querySelector("#secretary-input").focus();
+  const log = secretaryPanel.querySelector(".chat-log, .terminal");
+  if (log) log.scrollTop = log.scrollHeight;
+  secretaryPanel.querySelector("#secretary-input, .terminal")?.focus();
+}
+
+function secretaryFeedback(text) {
+  const status = secretaryPanel.querySelector(".secretary-feedback");
+  if (status) status.textContent = text;
 }
 
 function diagram(nodes, description, links = ["", ""]) {
@@ -2461,36 +2506,32 @@ function updateSecretaryChat() {
   log.scrollTop = atEnd ? log.scrollHeight : top;
 }
 
-async function askSecretary(message, query) {
+async function askSecretary(message, fromInput = false) {
   if (secretaryBusy) return;
   const draft = secretaryDraft;
   secretaryBusy = true;
+  secretaryFeedback("");
   try {
-    state.secretary = await request("/api/secretary/chat", "POST", { message, query });
-    if (!query && secretaryDraft === draft) {
+    const result = await request("/api/secretary/chat", "POST", { message });
+    if (!result.delivered) throw new Error("PTY に配送できませんでした。CLI タブで起動状態を確認してください。");
+    state.secretary = result;
+    if (fromInput && secretaryDraft === draft) {
       secretaryDraft = "";
       const input = secretaryPanel.querySelector("#secretary-input");
       if (input) input.value = "";
     }
     updateSecretaryChat();
+    scheduleRefresh();
   } catch (error) {
-    reportError(error, "秘書への送信");
+    secretaryFeedback(error.message);
   } finally {
     secretaryBusy = false;
   }
 }
 
-function markRead(teamId, id, machine) {
-  const unread = oscUnread.get(id) ?? 0;
-  const clear = () => {
-    const remaining = (oscUnread.get(id) ?? 0) - unread;
-    if (remaining > 0) oscUnread.set(id, remaining);
-    else oscUnread.delete(id);
-  };
-  if (machine) return write(itemPath(teamId, "machines", id), "PUT", { unread: 0 }, clear, "OSC 7501 の新着を確認しました。");
-  clear();
-  updateNotifications();
-  return true;
+function markRead(id) {
+  return write("/api/workspace/notifications/read", "POST", { target: id },
+    undefined, "OSC 7501 の新着を確認しました。");
 }
 
 function showIcons(focus) {
@@ -2619,17 +2660,24 @@ const handlers = {
     refreshTooltip();
   },
   "notifications": () => {
-    const unread = unreadItems();
-    openModal("OSC 7501 通知", `<div class="dialog-fields">${unread.map(({ team, item, machine, unread }) =>
+    const unread = unreadItems().map(({ team, item, machine, unread }) =>
       action("notification-item", escape(`${team.name} / ${item.name}（未読 ${unread} 件）`),
         `data-team="${escape(team.id)}" data-id="${escape(item.id)}" data-machine="${machine}"`)
-    ).join("") || '<p class="muted">未読の通知はありません。</p>'}</div>`);
+    );
+    const secretaryUnread = oscUnread.get(secretarySession.id);
+    if (secretaryUnread) unread.push(action("notification-item", `秘書LLM（未読 ${secretaryUnread} 件）`, 'data-id="secretary"'));
+    openModal("OSC 7501 通知", `<div class="dialog-fields">${unread.join("") || '<p class="muted">未読の通知はありません。</p>'}</div>`);
   },
   "notification-item": async ({ team, id, machine }, button) => {
     button.disabled = true;
-    const saved = await markRead(team, id, machine === "true");
+    const saved = await markRead(id);
     button.disabled = false;
-    if (saved && modal.open) closeModal(() => enterTeam(team, id, machine === "true" ? "chat" : "pty"));
+    if (saved && modal.open) closeModal(() => {
+      if (id === secretarySession.id) {
+        secretaryView = "pty";
+        handlers["secretary-toggle"]();
+      } else enterTeam(team, id, machine === "true" ? "chat" : "pty");
+    });
   },
   "window-minimize": () => setWorkspace(false),
   "window-close": () => setWorkspace(false, true),
@@ -2678,7 +2726,15 @@ const handlers = {
       trigger.focus();
     });
   },
-  "secretary-query": ({ value }, button) => askSecretary(button.textContent, value),
+  "secretary-query": (_, button) => askSecretary(button.textContent),
+  "secretary-view": ({ value }) => {
+    secretaryView = value;
+    renderSecretary();
+    syncPTY();
+    updateConnection();
+    focusSecretary();
+    resizePTY();
+  },
   "add-machine": () => openModal("機械を追加", `<div class="dialog-fields">
     <label class="field">機械テンプレート<select id="machine-template" name="machineTemplate">
       <option value="">手動入力</option>${state.library.machines.map(item =>
@@ -2725,14 +2781,6 @@ const handlers = {
       }
     });
   },
-  "machine-osc": () => {
-    const machine = activeMachine();
-    if (!isAttached(machine) || machineAccess(machine) !== "operate") return;
-    const command = /Windows/i.test(navigator.platform)
-      ? `powershell -NoProfile -Command "[Console]::Write([string][char]27 + ']7501;GYUMU OSC test' + [char]7 + [char]27 + ']7577;GYUMU OSC test' + [char]7)"`
-      : "printf '\\033]7501;GYUMU OSC test\\007\\033]7577;GYUMU OSC test\\007'";
-    sendWS({ type: "pty.input", data: command + "\r\n" });
-  },
   "machine-status": () => {
     const machine = activeMachine();
     const path = itemPath(state.activeTeam, "machines", machine.id);
@@ -2741,7 +2789,7 @@ const handlers = {
         `<option value="${escape(key)}" ${key === machine.status ? "selected" : ""}>${label}</option>`).join("")}
       </select></label>`, "切替", form => write(path, "PUT", { status: form.elements.machineStatus.value }));
   },
-  "machine-read": () => markRead(state.activeTeam, activeMachine().id, true),
+  "machine-read": () => markRead(activeMachine().id),
   "machine-permission": ({ id, value }) => {
     if (machineActor !== "operator") return;
     const machine = activeMachine();
@@ -3260,7 +3308,10 @@ document.addEventListener("input", event => {
   if (field === search) renderSearch();
   if (field.id === "slot-text") drafts.set(activeAgent().id + "-" + slotIndex, field.value);
   if (field.id === "chat-input") drafts.set(activeBody().id + "-chat", field.value);
-  if (field.id === "terminal-input") drafts.set((activeMachine() || activeBody()).id + "-pty", field.value);
+  if (field.id === "terminal-input") {
+    const session = secretaryPanel.contains(field) ? secretarySession : activeMachine() || activeBody();
+    if (session) drafts.set(session.id + "-pty", field.value);
+  }
   if (field.id === "secretary-input") secretaryDraft = field.value;
   if (field.id === "model") {
     const agent = activeAgent();
@@ -3330,7 +3381,7 @@ screen.addEventListener("submit", async event => {
     const session = machine || body;
     const input = form.querySelector("#terminal-input");
     if (!isAttached(session) || (machine && machineAccess(machine) !== "operate") || !input.value.length) return;
-    if (sendWS({ type: "pty.input", data: input.value + "\r\n" })) {
+    if (sendWS({ type: "pty.input", data: input.value + "\r" })) {
       drafts.delete(session.id + "-pty");
       input.value = "";
       input.focus();
@@ -3361,14 +3412,47 @@ screen.addEventListener("submit", async event => {
   }
 });
 
-secretaryPanel.addEventListener("submit", event => {
+secretaryPanel.addEventListener("submit", async event => {
   event.preventDefault();
-  const question = secretaryPanel.querySelector("#secretary-input").value.trim();
-  if (question) askSecretary(question);
+  const form = event.target;
+  if (form.id === "secretary-form") {
+    const question = form.querySelector("#secretary-input").value;
+    if (question.trim()) askSecretary(question, true);
+  } else if (form.id === "terminal-form") {
+    const input = form.querySelector("#terminal-input");
+    if (isAttached(secretarySession) && input.value && sendWS({ type: "pty.input", data: input.value + "\r" })) {
+      drafts.delete(secretarySession.id + "-pty");
+      input.value = "";
+      input.focus();
+    }
+  } else if (form.id === "secretary-persona-form" && !secretaryBusy) {
+    const persona_id = form.querySelector("#secretary-persona").value;
+    if (!persona_id || persona_id === state.secretary.persona_id) return;
+    secretaryBusy = true;
+    try {
+      const result = await request("/api/secretary", "PUT", { persona_id });
+      state.secretary = result;
+      terminals.delete(secretarySession.id);
+      if (ptyTarget === secretarySession.id) {
+        sendWS({ type: "pty.detach" });
+        ptyTarget = undefined;
+      }
+      renderSecretary();
+      renderChrome();
+      syncPTY();
+      updateConnection();
+      if (result.started === false) secretaryFeedback("担当格を保存しました。CLI を起動できませんでした。");
+      else secretaryFeedback("担当エージェント格を保存しました。");
+    } catch (error) {
+      secretaryFeedback(error.message);
+    } finally {
+      secretaryBusy = false;
+    }
+  }
 });
 
 document.querySelector(".emblem").innerHTML = spriteArt("base");
-secretary.innerHTML = action("secretary-toggle", sprite("base") + '<span class="button-label">秘書LLM</span>',
+secretary.innerHTML = action("secretary-toggle", sprite("manager") + '<span class="button-label">秘書LLM</span>',
   'class="secretary-toggle" aria-haspopup="dialog" aria-controls="secretary-panel" aria-expanded="false"');
 render();
 const mediaReady = loadMedia().then(() => {

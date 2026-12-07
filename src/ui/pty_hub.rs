@@ -24,8 +24,14 @@ const RING_LIMIT: usize = 64 * 1024;
 #[derive(Debug, Clone)]
 pub(super) struct PtyLaunchSpec {
     pub(super) workdir: PathBuf,
-    pub(super) command: Option<String>,
+    pub(super) command: PtyCommand,
     pub(super) env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum PtyCommand {
+    Shell(Option<String>),
+    Program { program: String, args: Vec<String> },
 }
 
 #[derive(Debug, Clone)]
@@ -63,12 +69,14 @@ pub(super) struct LivePtySession {
     writer: mpsc::SyncSender<PtyInput>,
     output: Arc<Mutex<PtyOutput>>,
     alive: Arc<AtomicBool>,
+    accept_events: Arc<AtomicBool>,
     stop: mpsc::Sender<()>,
     worker: JoinHandle<()>,
 }
 
 impl LivePtySession {
     fn stop(&self) {
+        self.accept_events.store(false, Ordering::Release);
         self.alive.store(false, Ordering::Release);
         let _ = self.stop.send(());
     }
@@ -127,18 +135,47 @@ impl PortablePtyHub {
         let Ok(writer) = self.input_sender(None, target) else {
             return false;
         };
-        let enter = if cfg!(windows) { '\r' } else { '\n' };
         let (sent, result) = mpsc::channel();
         let deadline = Instant::now() + CHAT_WRITE_TIMEOUT;
         writer
             .try_send(PtyInput {
-                data: format!("{message}{enter}"),
+                data: format!("{message}\r"),
                 confirmation: Some((deadline, sent)),
             })
             .is_ok()
             && result
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap_or(false)
+    }
+
+    pub(super) fn ensure_running(
+        &self,
+        settings: &Settings,
+        target: &str,
+        retired: &mut Vec<LivePtySession>,
+    ) -> Result<()> {
+        let mut sessions = self.sessions.lock().unwrap();
+        if super::shutdown::Shutdown.requested() {
+            return Err(GyumuError::InvalidArgument("Server is stopping.".into()));
+        }
+        if sessions
+            .get(target)
+            .is_some_and(|session| session.alive.load(Ordering::Acquire))
+        {
+            return Ok(());
+        }
+        let spec = match settings.pty_target_plan(target)? {
+            PtyTargetPlan::Active(spec) => spec,
+            PtyTargetPlan::Stopped => {
+                return Err(GyumuError::InvalidArgument("Session is stopped.".into()));
+            }
+            PtyTargetPlan::Unknown => {
+                return Err(GyumuError::NotFound(format!("PTY target '{target}'")));
+            }
+        };
+        let session = self.spawn_session(target, spec)?;
+        retired.extend(sessions.insert(target.to_owned(), session));
+        Ok(())
     }
 
     pub(super) fn remove_stopped(&self, live_ids: &HashSet<String>) -> Vec<LivePtySession> {
@@ -189,7 +226,10 @@ impl PortablePtyHub {
             })
             .map_err(|err| pty_error(&err))?;
 
-        let mut cmd = build_shell_command(spec.command.as_deref());
+        let mut cmd = match spec.command {
+            PtyCommand::Shell(command) => build_shell_command(command.as_deref()),
+            PtyCommand::Program { program, args } => build_program_command(&program, &args)?,
+        };
         cmd.cwd(strip_windows_verbatim(&spec.workdir));
         cmd.env("TERM", "xterm-256color");
         for (key, value) in &spec.env {
@@ -212,6 +252,7 @@ impl PortablePtyHub {
         let master = Arc::new(Mutex::new(Some(pair.master)));
         let output = Arc::new(Mutex::new(PtyOutput::default()));
         let alive = Arc::new(AtomicBool::new(true));
+        let accept_events = Arc::new(AtomicBool::new(true));
         let (writer, input) = mpsc::sync_channel::<PtyInput>(INPUT_QUEUE);
         let (stop, stopped) = mpsc::channel();
 
@@ -242,6 +283,7 @@ impl PortablePtyHub {
         let hub = self.hub.lock().unwrap().clone();
         let reader_hub = hub.clone();
         let settings = Arc::clone(&self.settings);
+        let reader_accept_events = Arc::clone(&accept_events);
         let reader_thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
             let mut sanitizer = TerminalOutput::default();
@@ -271,10 +313,13 @@ impl PortablePtyHub {
                                                 hub.send_to_client(client, event.clone());
                                             }
                                         }
-                                        let entry = settings
-                                            .lock()
-                                            .unwrap()
-                                            .record_osc7577_reply(&reader_target, message);
+                                        let entry = {
+                                            let settings = settings.lock().unwrap();
+                                            if !reader_accept_events.load(Ordering::Acquire) {
+                                                continue;
+                                            }
+                                            settings.record_osc7577_reply(&reader_target, message)
+                                        };
                                         match entry {
                                             Ok(Some(entry)) => hub.broadcast(json!({
                                                 "type": "chat.reply", "target": reader_target, "entry": entry,
@@ -284,9 +329,25 @@ impl PortablePtyHub {
                                         }
                                     }
                                 } else {
+                                    let payload = super::settings::display_text(payload);
+                                    {
+                                        let settings = settings.lock().unwrap();
+                                        if !reader_accept_events.load(Ordering::Acquire) {
+                                            continue;
+                                        }
+                                        if settings
+                                            .record_osc7501_notification(
+                                                &reader_target,
+                                                payload.clone(),
+                                            )
+                                            .is_err()
+                                        {
+                                            tracing::warn!("Could not store OSC 7501 notification");
+                                        }
+                                    }
                                     hub.broadcast(json!({
                                         "type": "osc", "target": reader_target, "protocol": protocol,
-                                        "payload": super::settings::display_text(payload),
+                                        "payload": payload,
                                     }));
                                 }
                             }
@@ -354,6 +415,7 @@ impl PortablePtyHub {
             writer,
             output,
             alive,
+            accept_events,
             stop,
             worker,
         })
@@ -364,28 +426,9 @@ impl PtyBridge for PortablePtyHub {
     fn attach(&self, client: Uuid, target: &str) -> Result<()> {
         // Status changes and PTY registration both take Settings before sessions.
         let settings = self.settings.lock().unwrap();
-        let spec = match settings.pty_target_plan(target)? {
-            PtyTargetPlan::Active(spec) => spec,
-            PtyTargetPlan::Stopped => {
-                return Err(GyumuError::InvalidArgument("Session is stopped.".into()));
-            }
-            PtyTargetPlan::Unknown => {
-                return Err(GyumuError::NotFound(format!("PTY target '{target}'")));
-            }
-        };
-        let mut sessions = self.sessions.lock().unwrap();
-        if super::shutdown::Shutdown.requested() {
-            return Err(GyumuError::InvalidArgument("Server is stopping.".into()));
-        }
-        let retired = if sessions
-            .get(target)
-            .is_none_or(|session| !session.alive.load(Ordering::Acquire))
-        {
-            let session = self.spawn_session(target, spec)?;
-            sessions.insert(target.to_owned(), session)
-        } else {
-            None
-        };
+        let mut retired = Vec::new();
+        self.ensure_running(&settings, target, &mut retired)?;
+        let sessions = self.sessions.lock().unwrap();
         let mut output = sessions[target].output.lock().unwrap();
         if !output.exited {
             output.subscribers.insert(client);
@@ -406,8 +449,8 @@ impl PtyBridge for PortablePtyHub {
         drop(output);
         drop(sessions);
         drop(settings);
-        if let Some(retired) = retired {
-            retired.join();
+        for session in retired {
+            session.join();
         }
         Ok(())
     }
@@ -509,7 +552,7 @@ fn publish_output(output: &Mutex<PtyOutput>, hub: &Weak<WsHub>, target: &str, te
     }
 }
 
-fn strip_windows_verbatim(path: &std::path::Path) -> PathBuf {
+pub(super) fn strip_windows_verbatim(path: &std::path::Path) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(text) = path.to_str() {
@@ -522,6 +565,112 @@ fn strip_windows_verbatim(path: &std::path::Path) -> PathBuf {
         }
     }
     path.to_path_buf()
+}
+
+fn build_program_command(program: &str, args: &[String]) -> Result<CommandBuilder> {
+    #[cfg(windows)]
+    if std::path::Path::new(program)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        if let Some((node, entry)) = npm_shim_entry(std::path::Path::new(program)) {
+            let mut command = CommandBuilder::new(node);
+            command.arg(entry);
+            command.args(args);
+            return Ok(command);
+        }
+        let command_interpreter = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .map_or_else(
+                || PathBuf::from("cmd.exe"),
+                |root| root.join("System32").join("cmd.exe"),
+            );
+        let mut command = CommandBuilder::new(command_interpreter);
+        command.args(["/D", "/V:ON", "/C", "!GYUMU_PTY_WRAPPER!"]);
+        let mut invocation = quote_windows_arg(program)?;
+        // npm-style wrappers forward %*. Expand each value only after cmd has parsed
+        // the wrapper's command line, so context text cannot become shell syntax.
+        for (index, arg) in args.iter().enumerate() {
+            let key = format!("GYUMU_PTY_ARG_{index}");
+            command.env(&key, quote_windows_arg(arg)?);
+            invocation.push_str(&format!(" !{key}!"));
+        }
+        command.env("GYUMU_PTY_WRAPPER", invocation);
+        return Ok(command);
+    }
+    if program.contains('\0') || args.iter().any(|arg| arg.contains('\0')) {
+        return Err(GyumuError::InvalidArgument(
+            "Invalid provider command argument.".into(),
+        ));
+    }
+    let mut command = CommandBuilder::new(program);
+    command.args(args);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn npm_shim_entry(wrapper: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+    // A standard npm shim invokes node with one package entry point and forwards %*.
+    // Resolve that entry directly to avoid cmd's smaller command-line limit.
+    let text = std::fs::read_to_string(wrapper).ok()?;
+    let entry = text.lines().find_map(|line| {
+        let target = line
+            .strip_prefix("endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"")?;
+        target
+            .trim()
+            .strip_prefix("\"%dp0%\\node_modules\\")?
+            .strip_suffix("\" %*")
+    })?;
+    let relative = std::path::Path::new(entry);
+    if !relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let directory = wrapper.parent()?;
+    let entry = directory.join("node_modules").join(relative);
+    if !entry.is_file() {
+        return None;
+    }
+    let local_node = directory.join("node.exe");
+    let node = if local_node.is_file() {
+        local_node
+    } else {
+        PathBuf::from(crate::provider::which_binary("node")?)
+    };
+    Some((node, entry))
+}
+
+#[cfg(windows)]
+fn quote_windows_arg(arg: &str) -> Result<String> {
+    if arg.contains('\0') {
+        return Err(GyumuError::InvalidArgument(
+            "Invalid provider command argument.".into(),
+        ));
+    }
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        quoted.extend(std::iter::repeat_n(
+            '\\',
+            if ch == '"' {
+                backslashes * 2 + 1
+            } else {
+                backslashes
+            },
+        ));
+        quoted.push(ch);
+        backslashes = 0;
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    Ok(quoted)
 }
 
 fn build_shell_command(command: Option<&str>) -> CommandBuilder {

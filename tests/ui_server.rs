@@ -20,12 +20,52 @@ fn workspace_library_equipment_composes_saved_persona_documents() {
     let server = Server::start();
     let root = server.ok("GET", "/api/workspace", None);
     assert_eq!(root["versions"], json!({"gyumu": "0.1.0", "ui": "0.1.0"}));
-    for kind in ["skills", "tools", "machines"] {
-        assert!(!root["library"][kind].as_array().unwrap().is_empty());
+    assert_eq!(root["teams"], json!([]));
+    assert_eq!(
+        root["library"],
+        json!({"skills": [], "tools": [], "machines": []})
+    );
+    assert_eq!(
+        root["secretary"],
+        json!({"persona_id": "secretary", "notes": [], "chat": []})
+    );
+    assert_eq!(root["personas"].as_array().unwrap().len(), 2);
+    let saved = fs::read_to_string(server.data.join("ui-workspace.json")).unwrap();
+    for sample in [
+        "team-default",
+        "body-default",
+        "diff-default",
+        "サンプルチーム",
+        "テスト機",
+    ] {
+        assert!(!saved.contains(sample), "{saved}");
     }
-    assert_eq!(root["teams"][0]["artifacts"][0]["comments"][0]["line"], 3);
-    assert!(root["teams"][0]["briefings"][0]["visuals"][0].is_object());
-    assert!(root["secretary"]["notes"][0].is_string());
+    let secretary = server.ok("GET", "/api/personas/secretary", None);
+    let config = &secretary["config"];
+    assert_eq!(config["name"], "秘書LLM");
+    assert_eq!(config["provider"], "codex");
+    assert_eq!(config["avatar"], "manager");
+    assert_eq!(config["policy"]["allow_workspace_read"], true);
+    for permission in [
+        "allow_inline_shell",
+        "allow_subagents",
+        "allow_shell_launch",
+        "allow_auto_split",
+    ] {
+        assert_eq!(config["policy"][permission], false);
+    }
+    assert!(
+        server.ok("GET", "/api/personas/secretary/composed", None)["text"]
+            .as_str()
+            .unwrap()
+            .contains("gyumu status --workspace --json")
+    );
+    assert!(
+        !server.ok("GET", "/api/personas/default/composed", None)["text"]
+            .as_str()
+            .unwrap()
+            .contains("gyumu status --workspace --json")
+    );
 
     server.ok("POST", "/api/personas", Some(json!({"id": "reviewer"})));
     let docs = server.data.join("profiles/reviewer");
@@ -124,12 +164,8 @@ fn workspace_library_equipment_composes_saved_persona_documents() {
 }
 
 #[test]
-fn workspace_persists_team_operations_and_secretary_summary() {
+fn workspace_persists_team_operations_and_authorizes_workspace_status() {
     let server = Server::start();
-    assert_eq!(
-        server.call("DELETE", "/api/teams/team-default", None).0,
-        400
-    );
     let team = server.ok("POST", "/api/teams", Some(json!({"name": "Operations"})));
     let team_id = team["id"].as_str().unwrap();
     let team_path = format!("/api/teams/{team_id}");
@@ -260,30 +296,50 @@ fn workspace_persists_team_operations_and_secretary_summary() {
             0
         );
     }
-    let summary = server.ok("GET", "/api/secretary", None);
+    let summary = server.workspace_status(&[("GYUMU_PERSONA_ID", "secretary")]);
+    assert!(summary.status.success(), "{:?}", summary);
+    let summary: Value = serde_json::from_slice(&summary.stdout).unwrap();
+    assert_eq!(summary["teams"][0]["running"], true);
     assert_eq!(summary["blocked_bodies"][0]["id"], body_id);
     assert_eq!(summary["unread_notifications"], 2);
+    assert_eq!(summary["unread_notification_list"][0]["name"], "Release CI");
+    assert_eq!(
+        summary["stalled_teams"],
+        json!([{"id": other_team["id"], "name": "Review"}])
+    );
+    assert!(server.workspace_status(&[]).status.success());
     assert!(
-        !summary["stalled_teams"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|team| team["id"] == team_id)
+        server
+            .workspace_status(&[("GYUMU_INDIVIDUAL_ID", "secretary")])
+            .status
+            .success()
     );
-    let reply = server.ok(
-        "POST",
-        "/api/secretary/chat",
-        Some(json!({"message": "Who is blocked?", "query": "blocked"})),
-    );
-    assert!(
-        reply["chat"][1]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Release-A")
-    );
+    for env in [
+        vec![("GYUMU_PERSONA_ID", "default")],
+        vec![("GYUMU_INDIVIDUAL_ID", body_id)],
+        vec![
+            ("GYUMU_INDIVIDUAL_ID", body_id),
+            ("GYUMU_PERSONA_ID", "secretary"),
+        ],
+        vec![
+            ("GYUMU_LEASE_TOKEN", LEASE),
+            ("GYUMU_PERSONA_ID", "secretary"),
+        ],
+    ] {
+        let denied = server.workspace_status(&env);
+        assert!(!denied.status.success());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr)
+                .to_lowercase()
+                .contains("unauthorized"),
+            "{:?}",
+            denied
+        );
+        assert!(denied.stdout.is_empty());
+    }
 
     let root = server.ok("GET", "/api/workspace", None);
-    let release = &root["teams"][1];
+    let release = &root["teams"][0];
     assert_eq!(release["machines"][0]["permissions"]["worker"], "operate");
     assert_eq!(
         release["artifacts"][0]["comments"][0]["text"],
@@ -297,14 +353,14 @@ fn workspace_persists_team_operations_and_secretary_summary() {
     let saved: Value =
         serde_json::from_slice(&fs::read(server.data.join("ui-workspace.json")).unwrap()).unwrap();
     assert_eq!(saved["teams"], root["teams"]);
-    assert_eq!(saved["secretary"]["chat"], reply["chat"]);
+    assert_eq!(saved["secretary"]["chat"], json!([]));
     server.ok(
         "DELETE",
         &format!("{comments}/{}", comment["id"].as_str().unwrap()),
         None,
     );
     assert!(
-        server.ok("GET", "/api/workspace", None)["teams"][1]["artifacts"][0]["comments"]
+        server.ok("GET", "/api/workspace", None)["teams"][0]["artifacts"][0]["comments"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -312,11 +368,7 @@ fn workspace_persists_team_operations_and_secretary_summary() {
     server.ok("DELETE", &machine_path, None);
     server.ok("DELETE", &body_path, None);
     server.ok("DELETE", &team_path, None);
-    server.ok("DELETE", &other_path, None);
-    assert_eq!(
-        server.call("DELETE", "/api/teams/team-default", None).0,
-        400
-    );
+    assert_eq!(server.call("DELETE", &other_path, None).0, 400);
 }
 
 #[test]
@@ -366,16 +418,22 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
         );
     }
     assert_eq!(server.call("DELETE", "/api/teams/missing", None).0, 404);
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    let body = server.mock_body(&team_path);
+    let body_id = body["id"].as_str().unwrap();
+    let machine = server.ok(
+        "POST",
+        &format!("{team_path}/machines"),
+        Some(json!({"name": "Terminal"})),
+    );
+    let machine_id = machine["id"].as_str().unwrap();
     let mut unknown = websocket_client(&server);
     ws_send(
         &mut unknown,
         json!({"type": "pty.attach", "target": "missing"}),
     );
     assert_eq!(ws_read(&mut unknown)["type"], "pty.error");
-    ws_send(
-        &mut first,
-        json!({"type": "pty.attach", "target": "body-default"}),
-    );
+    ws_send(&mut first, json!({"type": "pty.attach", "target": body_id}));
     let ws_read_control = |socket: &mut WebSocket<TcpStream>| -> Value {
         loop {
             let msg = ws_read(socket);
@@ -386,15 +444,15 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
     };
     assert_eq!(
         ws_read_control(&mut first),
-        json!({"type": "pty.attached", "target": "body-default"})
+        json!({"type": "pty.attached", "target": body_id})
     );
     ws_send(
         &mut second,
-        json!({"type": "pty.attach", "target": "body-default"}),
+        json!({"type": "pty.attach", "target": body_id}),
     );
     assert_eq!(
         ws_read_control(&mut second),
-        json!({"type": "pty.attached", "target": "body-default"})
+        json!({"type": "pty.attached", "target": body_id})
     );
     ws_send(
         &mut first,
@@ -404,54 +462,51 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
         &mut first,
         json!({"type": "pty.input", "data": "echo hi\r\n"}),
     );
-    // machine-default starts stopped, so attaching must refuse until running
+    // the machine starts stopped, so attaching must refuse until running
     ws_send(
         &mut first,
-        json!({"type": "pty.attach", "target": "machine-default"}),
+        json!({"type": "pty.attach", "target": machine_id}),
     );
     assert_eq!(
         ws_read_control(&mut first),
-        json!({"type": "pty.detached", "target": "body-default"})
+        json!({"type": "pty.detached", "target": body_id})
     );
     assert_eq!(ws_read_control(&mut first)["type"], "pty.error");
-    // Now start machine-default and verify live PTY attach + auto-detach
+    // Now start the machine and verify live PTY attach + auto-detach
     server.ok(
         "PUT",
-        "/api/teams/team-default/machines/machine-default",
+        &format!("{team_path}/machines/{machine_id}"),
         Some(json!({"status": "running", "command": ""})),
     );
     ws_send(
         &mut first,
-        json!({"type": "pty.attach", "target": "machine-default"}),
+        json!({"type": "pty.attach", "target": machine_id}),
     );
     assert_eq!(
         ws_read_control(&mut first),
-        json!({"type": "pty.attached", "target": "machine-default"})
+        json!({"type": "pty.attached", "target": machine_id})
     );
     ws_send(&mut first, json!({"type": "pty.detach"}));
     assert_eq!(
         ws_read_control(&mut first),
-        json!({"type": "pty.detached", "target": "machine-default"})
+        json!({"type": "pty.detached", "target": machine_id})
     );
     ws_send(&mut first, json!({"type": "pty.input", "data": "detached"}));
     assert_eq!(ws_read_control(&mut first)["type"], "pty.error");
     server.ok(
         "PUT",
-        "/api/teams/team-default/bodies/body-default",
+        &format!("{team_path}/bodies/{body_id}"),
         Some(json!({"status": "blocked"})),
     );
     assert_eq!(
         ws_read_control(&mut second),
-        json!({"type": "pty.detached", "target": "body-default", "reason": "session_stopped"})
+        json!({"type": "pty.detached", "target": body_id, "reason": "session_stopped"})
     );
-    ws_send(
-        &mut first,
-        json!({"type": "pty.attach", "target": "body-default"}),
-    );
+    ws_send(&mut first, json!({"type": "pty.attach", "target": body_id}));
     assert_eq!(ws_read_control(&mut first)["type"], "pty.error");
     drop(second);
     assert_eq!(
-        server.ok("GET", "/api/workspace", None)["teams"][1]["id"],
+        server.ok("GET", "/api/workspace", None)["teams"][0]["id"],
         team["id"]
     );
 }
@@ -459,32 +514,53 @@ fn websocket_enforces_origin_and_streams_workspace_changes_and_attachment_switch
 #[test]
 fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
     let server = Server::start();
+    let team = server.ok("POST", "/api/teams", Some(json!({"name": "Chat"})));
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    let body = server.mock_body(&team_path);
+    let target = body["id"].as_str().unwrap();
+    let chat_path = format!("/api/bodies/{target}/chat");
+    server.ok(
+        "POST",
+        "/api/library/skills",
+        Some(json!({
+        "id": "review-skill", "name": "Review", "when_to_use": "During a review.",
+        "body": "Read the changed files."
+        })),
+    );
+    server.ok(
+        "POST",
+        "/api/library/tools",
+        Some(json!({
+        "id": "diff-tool", "name": "Diff", "when_to_use": "Before committing.",
+        "command": "git diff --cached"
+        })),
+    );
+    server.ok(
+        "PUT",
+        "/api/personas/mock-worker",
+        Some(json!({
+            "equipped_skill_ids": ["review-skill"], "equipped_tool_ids": ["diff-tool"]
+        })),
+    );
     let mut ws = websocket_client(&server);
-    let target = "body-default";
     let workspace_chat =
         || server.ok("GET", "/api/workspace", None)["teams"][0]["bodies"][0]["chat"].clone();
     assert_eq!(
-        server.ok(
-            "POST",
-            "/api/bodies/body-default/chat",
-            Some(json!({"message": "unsent"}))
-        ),
+        server.ok("POST", &chat_path, Some(json!({"message": "unsent"}))),
         json!({"delivered": false}),
     );
     assert_eq!(workspace_chat(), json!([]));
     ws_send(&mut ws, json!({"type": "pty.attach", "target": target}));
     while ws_read(&mut ws)["type"] != "pty.attached" {}
+    let context =
+        fs::read_to_string(server.data.join(format!("ui-pty/{target}/1/context.md"))).unwrap();
+    assert!(context.contains("Read the changed files."));
+    assert!(context.contains("git diff --cached"));
+    assert!(!context.contains("gyumu status --workspace --json"));
 
-    let (command, marker) = if cfg!(windows) {
-        ("set /a 613718+491", "614209")
-    } else {
-        ("printf 'raw-%s-output\\n' terminal", "raw-terminal-output")
-    };
-    let mut user_entry = server.ok(
-        "POST",
-        "/api/bodies/body-default/chat",
-        Some(json!({"message": command})),
-    );
+    let command = "raw-terminal-output";
+    let marker = "[mock-ai echo] raw-terminal-output";
+    let mut user_entry = server.ok("POST", &chat_path, Some(json!({"message": command})));
     assert_eq!(user_entry["human"], true);
     assert_eq!(
         user_entry.as_object_mut().unwrap().remove("delivered"),
@@ -501,14 +577,7 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
     assert_eq!(workspace_chat(), json!([user_entry]));
 
     let payload = "msg=5LiA6KGM55uuCuS6jOihjOebrg==";
-    let command = if cfg!(windows) {
-        format!(
-            r#""%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "[Console]::Write([char]27 + ']7577;{payload}' + [char]7)"{}"#,
-            '\r'
-        )
-    } else {
-        format!("printf '\\033]7577;{payload}\\007'\n")
-    };
+    let command = format!("osc7577 {payload}{}", pty_enter());
     ws_send(&mut ws, json!({"type": "pty.input", "data": command}));
     let reply = loop {
         let message = ws_read(&mut ws);
@@ -563,13 +632,252 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
         }
     }
     assert_eq!(
-        server.ok(
-            "POST",
-            "/api/bodies/body-default/chat",
-            Some(json!({"message": "unsent"}))
-        ),
+        server.ok("POST", &chat_path, Some(json!({"message": "unsent"}))),
         json!({"delivered": false}),
     );
+}
+
+#[test]
+fn secretary_chat_starts_the_provider_and_switches_persona() {
+    let server = Server::start();
+    let initial = server.ok("GET", "/api/secretary", None);
+    assert_eq!(initial["persona_id"], "secretary");
+    assert_eq!(
+        server
+            .call(
+                "POST",
+                "/api/secretary/chat",
+                Some(json!({"message": "x", "query": "blocked"}))
+            )
+            .0,
+        400
+    );
+    server.ok(
+        "PUT",
+        "/api/personas/secretary",
+        Some(json!({"provider": "mock"})),
+    );
+    assert_eq!(server.ok("GET", "/api/secretary", None)["chat"], json!([]));
+    let message = "  Which teams are waiting?  ";
+    let response = server.ok(
+        "POST",
+        "/api/secretary/chat",
+        Some(json!({"message": message})),
+    );
+    assert_eq!(response["delivered"], true);
+    assert_eq!(response["chat"].as_array().unwrap().len(), 1);
+    assert_eq!(response["chat"][0]["message"], message);
+    assert_eq!(response["chat"][0]["human"], true);
+    let mut ws = websocket_client(&server);
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.attach", "target": "secretary"}),
+    );
+    let mut output = String::new();
+    let mut attached = false;
+    while !attached || !output.contains("[mock-ai echo]   Which teams are waiting?  ") {
+        let event = ws_read(&mut ws);
+        assert_ne!(event["type"], "pty.error", "{event}");
+        assert_ne!(event["type"], "chat.reply", "{event}");
+        if event["type"] == "pty.out" {
+            output.push_str(event["data"].as_str().unwrap());
+        }
+        attached |= event["type"] == "pty.attached";
+    }
+    assert!(output.contains("profile=secretary"), "{output}");
+    let context = fs::read_to_string(server.data.join("ui-pty/secretary/1/context.md")).unwrap();
+    assert!(context.contains("gyumu status --workspace --json"));
+    assert!(!context.contains(message.trim()));
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.input", "data": format!("osc7501 Waiting for review{}", pty_enter())}),
+    );
+    loop {
+        let event = ws_read(&mut ws);
+        if event["type"] == "osc" && event["protocol"] == "osc7501" {
+            assert_eq!(event["payload"], "Waiting for review");
+            break;
+        }
+    }
+    let summary = server.workspace_status(&[("GYUMU_PERSONA_ID", "secretary")]);
+    let summary: Value = serde_json::from_slice(&summary.stdout).unwrap();
+    assert_eq!(summary["unread_notifications"], 1);
+    assert_eq!(
+        summary["notification_details"][0]["payload"],
+        "Waiting for review"
+    );
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["chat"],
+        response["chat"]
+    );
+
+    let response = server.ok(
+        "POST",
+        "/api/secretary/chat",
+        Some(json!({"message": "osc7577 msg=5LiA6KGM55uuCuS6jOihjOebrg=="})),
+    );
+    assert_eq!(response["chat"].as_array().unwrap().len(), 2);
+    let reply = loop {
+        let event = ws_read(&mut ws);
+        if event["type"] == "chat.reply" {
+            break event;
+        }
+    };
+    assert_eq!(reply["target"], "secretary");
+    assert_eq!(reply["entry"]["message"], "一行目\n二行目");
+    assert_eq!(reply["entry"]["human"], false);
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["chat"][2],
+        reply["entry"]
+    );
+
+    server.ok(
+        "POST",
+        "/api/personas",
+        Some(json!({"id": "alternate", "provider": "mock"})),
+    );
+    let updated = server.ok(
+        "PUT",
+        "/api/secretary",
+        Some(json!({"persona_id": "alternate"})),
+    );
+    assert_eq!(updated["persona_id"], "alternate");
+    assert_eq!(updated["started"], true);
+    loop {
+        let event = ws_read(&mut ws);
+        if event["type"] == "pty.detached" {
+            assert_eq!(event["target"], "secretary");
+            break;
+        }
+    }
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.attach", "target": "secretary"}),
+    );
+    let mut output = String::new();
+    while !output.contains("profile=alternate") {
+        let event = ws_read(&mut ws);
+        assert_ne!(event["type"], "pty.error", "{event}");
+        if event["type"] == "pty.out" {
+            output.push_str(event["data"].as_str().unwrap());
+        }
+    }
+    assert!(!output.contains("profile=secretary"));
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["persona_id"],
+        "alternate"
+    );
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["chat"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(
+        !server
+            .workspace_status(&[("GYUMU_INDIVIDUAL_ID", "secretary")])
+            .status
+            .success()
+    );
+    server.ok(
+        "POST",
+        "/api/workspace/notifications/read",
+        Some(json!({"target": "secretary"})),
+    );
+    assert_eq!(
+        server.ok("GET", "/api/workspace", None)["notification_details"],
+        json!([])
+    );
+    server.ok(
+        "PUT",
+        "/api/personas/secretary",
+        Some(json!({
+            "limits": { "context_pack_tokens_estimated": 1 }
+        })),
+    );
+    let failed = server.ok(
+        "PUT",
+        "/api/secretary",
+        Some(json!({"persona_id": "secretary"})),
+    );
+    assert_eq!(failed["started"], false);
+    assert_eq!(
+        server.ok(
+            "POST",
+            "/api/secretary/chat",
+            Some(json!({"message": "Undelivered"}))
+        ),
+        json!({"delivered": false})
+    );
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["chat"],
+        failed["chat"]
+    );
+}
+
+fn pty_enter() -> char {
+    if cfg!(windows) { '\r' } else { '\n' }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_provider_wrapper_receives_model_and_context_as_arguments() {
+    let fixture = tempfile::tempdir().unwrap();
+    fs::write(
+        fixture.path().join("codex.cmd"),
+        concat!(
+            "@echo off\r\n",
+            "setlocal\r\n",
+            "\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -File \"%~dp0inspect.ps1\" %*\r\n",
+            "gyumu status --workspace --json > workspace-status.json\r\n",
+            "gyumu reply --message workspace-wrapper-reply >nul\r\n",
+            "pause >nul\r\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        fixture.path().join("inspect.ps1"),
+        r#"
+[Console]::WriteLine("model=" + $args[1])
+if ($args.Length -eq 6 -and $args[5].Contains("wrapper & echo ! %") -and
+    $args[5].Contains("gyumu status --workspace --json")) {
+    [Console]::WriteLine("context-argument-ok")
+}
+"#,
+    )
+    .unwrap();
+    let server = Server::start_inner(false, Some(fixture.path().as_os_str()));
+    server.ok(
+        "PUT",
+        "/api/personas/secretary",
+        Some(json!({
+            "model": "model wrapper & literal", "soul": "wrapper & echo ! %"
+        })),
+    );
+    let mut ws = websocket_client(&server);
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.attach", "target": "secretary"}),
+    );
+    let mut output = String::new();
+    let mut reply_received = false;
+    while !reply_received || !output.contains("context-argument-ok") {
+        let event = ws_read(&mut ws);
+        assert_ne!(event["type"], "pty.error", "{event}");
+        if event["type"] == "pty.out" {
+            output.push_str(event["data"].as_str().unwrap());
+        }
+        if event["type"] == "chat.reply" {
+            assert_eq!(event["entry"]["message"], "workspace-wrapper-reply");
+            reply_received = true;
+        }
+    }
+    assert!(output.contains("model=model wrapper & literal"), "{output}");
+    let status: Value =
+        serde_json::from_slice(&fs::read(server.project.join("workspace-status.json")).unwrap())
+            .unwrap();
+    assert_eq!(status["teams"], json!([]));
 }
 
 fn websocket_upgrade(
@@ -658,6 +966,10 @@ impl Server {
     }
 
     fn start_with_tmux(enable_tmux: bool) -> Self {
+        Self::start_inner(enable_tmux, None)
+    }
+
+    fn start_inner(enable_tmux: bool, provider_path: Option<&std::ffi::OsStr>) -> Self {
         let project_id = if enable_tmux {
             uuid::Uuid::new_v4().simple().to_string()[..16].to_owned()
         } else {
@@ -696,7 +1008,7 @@ impl Server {
             .env("GYUMU_LEASE_TOKEN", LEASE)
             .stdout(Stdio::piped());
         if !enable_tmux {
-            command.env("PATH", "");
+            command.env("PATH", provider_path.unwrap_or_default());
         }
         let child = command.spawn().unwrap();
         let mut server = Self {
@@ -713,8 +1025,10 @@ impl Server {
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
             let mut line = String::new();
-            let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+            let mut stdout = BufReader::new(stdout);
+            let result = stdout.read_line(&mut line).map(|_| line);
             let _ = send.send(result);
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
         });
         let line = receive
             .recv_timeout(Duration::from_secs(10))
@@ -729,6 +1043,32 @@ impl Server {
         assert_eq!(address.ip().to_string(), "127.0.0.1");
         assert_ne!(address.port(), 0);
         server
+    }
+
+    fn mock_body(&self, team_path: &str) -> Value {
+        self.ok(
+            "POST",
+            "/api/personas",
+            Some(json!({"id": "mock-worker", "provider": "mock"})),
+        );
+        self.ok(
+            "POST",
+            &format!("{team_path}/bodies"),
+            Some(json!({"persona_id": "mock-worker"})),
+        )
+    }
+
+    fn workspace_status(&self, env: &[(&str, &str)]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_gyumu"))
+            .args(["status", "--workspace", "--json"])
+            .env("GYUMU_PROJECT_ROOT", &self.project)
+            .env("GYUMU_DATA_DIR", &self.data)
+            .env_remove("GYUMU_PERSONA_ID")
+            .env_remove("GYUMU_INDIVIDUAL_ID")
+            .env_remove("GYUMU_LEASE_TOKEN")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap()
     }
 
     fn exchange(
@@ -967,7 +1307,10 @@ fn refuses_cross_origin_and_untrusted_hosts_before_writing() {
         server.ok("GET", "/api/project", None)["project"]["name"],
         "Original"
     );
-    assert_eq!(server.ok("GET", "/api/profiles", None), json!(["default"]));
+    assert_eq!(
+        server.ok("GET", "/api/profiles", None),
+        json!(["default", "secretary"])
+    );
 }
 
 #[test]
@@ -976,7 +1319,7 @@ fn edits_profiles_and_soul_and_applies_memory_review_actions() {
     server.ok("POST", "/api/profiles", Some(json!({ "name": "review" })));
     assert_eq!(
         server.ok("GET", "/api/profiles", None),
-        json!(["default", "review"])
+        json!(["default", "review", "secretary"])
     );
     assert_eq!(
         server
@@ -1006,6 +1349,7 @@ fn edits_profiles_and_soul_and_applies_memory_review_actions() {
         "allow_inline_shell",
         "allow_subagents",
         "allow_auto_split",
+        "allow_workspace_read",
     ] {
         expected["policy"][permission] = json!(false);
     }
@@ -1150,6 +1494,7 @@ fn personas_round_trip_configuration_documents_and_skills() {
         "allow_inline_shell",
         "allow_subagents",
         "allow_auto_split",
+        "allow_workspace_read",
     ] {
         assert_eq!(created["config"]["policy"][permission], false);
     }
@@ -1171,7 +1516,7 @@ fn personas_round_trip_configuration_documents_and_skills() {
                 "name": "Ember II", "avatar": "volt-owl", "tagline": null,
                 "model": "  ", "slots": { "active_skills": 2 },
                 "external_tools": ["git"],
-                "policy": { "allow_shell_launch": true, "allow_subagents": true },
+                "policy": { "allow_shell_launch": true, "allow_subagents": true, "allow_workspace_read": true },
             },
             "soul": "Review the change.", "memory": "Verified details.",
         })),
@@ -1186,6 +1531,7 @@ fn personas_round_trip_configuration_documents_and_skills() {
     assert_eq!(policy["allow_subagents"], true);
     assert_eq!(policy["allow_inline_shell"], false);
     assert_eq!(policy["allow_auto_split"], false);
+    assert_eq!(policy["allow_workspace_read"], true);
     assert_eq!(server.ok("GET", persona, None)["config"]["policy"], *policy);
     let profile: toml::Value = toml::from_str(
         &fs::read_to_string(server.data.join("profiles/ember/profile.toml")).unwrap(),

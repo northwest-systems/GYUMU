@@ -1,6 +1,7 @@
 mod bodies;
 mod personas;
 mod workspace;
+pub(crate) use workspace::workspace_status;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -48,21 +49,24 @@ impl Settings {
         method: &str,
         path: &str,
         body: Value,
-        deliver: impl Fn(&str, &str) -> bool,
+        mut deliver: impl FnMut(&str, &str) -> bool,
     ) -> Result<Value> {
         if method == "POST" {
             let parts: Vec<_> = path.split('/').collect();
             match parts.as_slice() {
+                ["", "api", "secretary", "chat"] => {
+                    return self.workspace_secretary_chat(body, deliver);
+                }
                 ["", "api", "bodies", id, "chat"] => {
                     if let Some(entry) =
-                        self.workspace_body_chat(None, id, body.clone(), &deliver)?
+                        self.workspace_body_chat(None, id, body.clone(), &mut deliver)?
                     {
                         return Ok(entry);
                     }
                 }
                 ["", "api", "teams", team, "bodies", id, "chat"] => {
                     return self
-                        .workspace_body_chat(Some(team), id, body, &deliver)?
+                        .workspace_body_chat(Some(team), id, body, &mut deliver)?
                         .ok_or_else(not_found);
                 }
                 _ => {}
@@ -111,9 +115,13 @@ impl Settings {
             }
             ("GET", "/api/status") => self.status(),
             ("GET", "/api/tools/catalog") => Ok(personas::tool_catalog()),
-            (_, "/api/workspace" | "/api/teams" | "/api/secretary" | "/api/secretary/chat") => {
-                self.workspace_route(method, path, body)
-            }
+            (
+                _,
+                "/api/workspace"
+                | "/api/teams"
+                | "/api/secretary"
+                | "/api/workspace/notifications/read",
+            ) => self.workspace_route(method, path, body),
             _ if path.starts_with("/api/teams/") || path.starts_with("/api/library/") => {
                 self.workspace_route(method, path, body)
             }

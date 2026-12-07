@@ -37,14 +37,19 @@ pub fn compose_persona_markdown(
         if items.is_empty() {
             continue;
         }
-        let _ = writeln!(markdown, "## 装備中の{section}\n");
-        for item in items {
-            let _ = writeln!(
-                markdown,
-                "### {}\n\nいつ使うか\n\n{}\n\n{label}\n\n{}\n",
-                item.name, item.when_to_use, item.instructions
-            );
-        }
+        markdown.push_str(&render_equipment(section, label, items));
+    }
+    markdown
+}
+
+fn render_equipment(section: &str, label: &str, items: &[PersonaEquipment<'_>]) -> String {
+    let mut markdown = format!("## 装備中の{section}\n\n");
+    for item in items {
+        let _ = writeln!(
+            markdown,
+            "### {}\n\nいつ使うか\n\n{}\n\n{label}\n\n{}\n",
+            item.name, item.when_to_use, item.instructions
+        );
     }
     markdown
 }
@@ -54,6 +59,10 @@ fn write_execution_policy(markdown: &mut String, profile: &Profile) {
     for (operation, allowed) in [
         ("インラインシェル", policy.allow_inline_shell),
         ("プロバイダー純正サブエージェント", policy.allow_subagents),
+        (
+            "チーム状況・通知・保留ボディの横断参照",
+            policy.allow_workspace_read,
+        ),
         (
             "独立 Shell セッションの起動 (`gyumu shell start`)",
             policy.allow_shell_launch,
@@ -70,10 +79,13 @@ fn write_execution_policy(markdown: &mut String, profile: &Profile) {
         };
         let _ = writeln!(markdown, "- {operation}は{rule}。");
     }
+    if policy.allow_workspace_read {
+        markdown.push_str("- 必要なときは `gyumu status --workspace --json` でチーム状況・通知・保留ボディを確認できます。\n");
+    }
 }
 
 const GYUMU_RULES_BRIEF: &str = "\
-- チャット返信は GYUMU の対話 CLI から OSC 7577 を明示的に出力する。通常の端末出力はチャットに表示されない。
+- チャット返信は `gyumu reply --message \"返信本文\"` で OSC 7577 として送る。通常の端末出力はチャットに表示されない。
 - 自身の状態確認: `gyumu self --json` / `gyumu slots context inspect --json`
 - 作業コンテキスト設定: `gyumu slots context set --file <work.json>`
 - 進捗保存: `gyumu slots context retain --file <checkpoint.json>`
@@ -146,6 +158,14 @@ impl ContextBuilder {
     /// and write `context.md` + `manifest.json`.
     /// T30: Never silently truncate mandatory SOUL, objective, criteria, or constraints.
     pub fn build(req: ContextBuildRequest<'_>) -> Result<ContextPack> {
+        Self::build_with_equipment(req, &[], &[])
+    }
+
+    pub(crate) fn build_with_equipment(
+        req: ContextBuildRequest<'_>,
+        skills: &[PersonaEquipment<'_>],
+        tools: &[PersonaEquipment<'_>],
+    ) -> Result<ContextPack> {
         let budget = req.profile.config.limits.context_pack_tokens_estimated;
 
         // Layer 1 (Mandatory): Core Policy (SOUL + GYUMU rules) + Work Objective/Criteria/Constraints/Checkpoint
@@ -211,6 +231,13 @@ impl ContextBuilder {
             }
         }
 
+        for (section, label, items) in [("スキル", "手順", skills), ("ツール", "コマンド", tools)]
+        {
+            if !items.is_empty() {
+                mandatory.push('\n');
+                mandatory.push_str(&render_equipment(section, label, items));
+            }
+        }
         let mandatory_tokens = Self::estimate_tokens(&mandatory);
         if mandatory_tokens > budget {
             return Err(GyumuError::LimitExceeded(format!(
