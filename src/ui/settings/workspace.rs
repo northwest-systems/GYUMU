@@ -22,6 +22,8 @@ pub(super) struct Workspace {
 struct Notification {
     target: String,
     payload: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     time: String,
 }
 
@@ -42,7 +44,9 @@ struct Body {
     id: String,
     persona_id: ProfileId,
     name: String,
-    status: BodyStatus,
+    status: SessionStatus,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    status_from_osc: bool,
     #[serde(default, rename = "subagentRunning")]
     subagent_running: bool,
     #[serde(default, rename = "inlineShellRunning")]
@@ -53,25 +57,35 @@ struct Body {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum BodyStatus {
+pub(in crate::ui) enum SessionStatus {
     Todo,
     Running,
+    Working,
     Waiting,
+    Idle,
     Ask,
     Blocked,
     Done,
     Cancelled,
+    #[serde(alias = "stop", alias = "error", alias = "completed", alias = "exited")]
+    Stopped,
 }
 
-impl BodyStatus {
+impl SessionStatus {
     fn stopped(self) -> bool {
-        matches!(self, Self::Blocked | Self::Done | Self::Cancelled)
+        matches!(self, Self::Blocked | Self::Cancelled | Self::Stopped)
+    }
+
+    fn working(self) -> bool {
+        matches!(self, Self::Running | Self::Working)
     }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Machine {
     id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    status_from_osc: bool,
     #[serde(flatten)]
     fields: MachineEdit,
 }
@@ -80,18 +94,10 @@ struct Machine {
 #[serde(deny_unknown_fields)]
 struct MachineEdit {
     name: Option<String>,
-    status: Option<MachineStatus>,
+    status: Option<SessionStatus>,
     permissions: Option<BTreeMap<String, Permission>>,
     unread: Option<u64>,
     command: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MachineStatus {
-    Running,
-    Waiting,
-    Stopped,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,8 +232,14 @@ struct Secretary {
     pub persona_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workdir: Option<String>,
+    #[serde(default = "idle_status")]
+    status: SessionStatus,
     notes: Vec<String>,
     chat: Vec<Message>,
+}
+
+fn idle_status() -> SessionStatus {
+    SessionStatus::Idle
 }
 
 fn default_secretary_persona() -> String {
@@ -282,7 +294,7 @@ struct TeamEdit {
 struct NewBody {
     #[serde(alias = "agent_id")]
     persona_id: String,
-    status: Option<BodyStatus>,
+    status: Option<SessionStatus>,
     #[serde(default, rename = "subagentRunning")]
     subagent_running: bool,
     #[serde(default, rename = "inlineShellRunning")]
@@ -293,7 +305,7 @@ struct NewBody {
 #[serde(deny_unknown_fields)]
 struct BodyEdit {
     name: Option<String>,
-    status: Option<BodyStatus>,
+    status: Option<SessionStatus>,
     #[serde(rename = "subagentRunning")]
     subagent_running: Option<bool>,
     #[serde(rename = "inlineShellRunning")]
@@ -437,10 +449,10 @@ impl Settings {
         {
             return Err(invalid());
         }
-        let mut workspace = self.load_workspace()?;
         if !deliver(SECRETARY_ID, &request.message) {
             return Ok(json!({"delivered": false}));
         }
+        let mut workspace = self.load_workspace()?;
         workspace
             .secretary
             .chat
@@ -452,11 +464,13 @@ impl Settings {
         Ok(response)
     }
 
-    pub(in crate::ui) fn record_osc7501_notification(
+    pub(in crate::ui) fn record_osc7501(
         &self,
         target: &str,
         payload: String,
-    ) -> Result<()> {
+        status: Option<SessionStatus>,
+        detail: Option<String>,
+    ) -> Result<bool> {
         let mut workspace = self.load_workspace()?;
         if target == SECRETARY_ID
             || workspace.teams.iter().any(|team| {
@@ -464,14 +478,37 @@ impl Settings {
                     || team.machines.iter().any(|machine| machine.id == target)
             })
         {
+            let changed =
+                status.is_some_and(|status| workspace.set_pty_status(target, status, true));
             workspace.notifications.push(Notification {
                 target: target.into(),
                 payload,
+                detail,
                 time: Utc::now().to_rfc3339(),
             });
             self.save_workspace(&workspace)?;
+            return Ok(changed);
         }
-        Ok(())
+        Ok(false)
+    }
+
+    pub(in crate::ui) fn pty_exited(&self, target: &str) -> Result<bool> {
+        let mut workspace = self.load_workspace()?;
+        let changed = workspace.set_pty_status(target, SessionStatus::Stopped, false);
+        if changed {
+            self.save_workspace(&workspace)?;
+        }
+        Ok(changed)
+    }
+
+    pub(in crate::ui) fn secretary_pty_started(&self) -> Result<bool> {
+        let mut workspace = self.load_workspace()?;
+        if workspace.secretary.status == SessionStatus::Idle {
+            return Ok(false);
+        }
+        workspace.secretary.status = SessionStatus::Idle;
+        self.save_workspace(&workspace)?;
+        Ok(true)
     }
 
     pub(in crate::ui) fn record_osc7577_reply(
@@ -540,42 +577,39 @@ impl Settings {
         }
         for team in &workspace.teams {
             if let Some(body) = team.bodies.iter().find(|item| item.id == target) {
-                return match body.status {
-                    BodyStatus::Blocked | BodyStatus::Done | BodyStatus::Cancelled => {
-                        Ok(PtyTargetPlan::Stopped)
-                    }
-                    BodyStatus::Todo
-                    | BodyStatus::Running
-                    | BodyStatus::Waiting
-                    | BodyStatus::Ask => {
-                        let mut env = BTreeMap::new();
-                        env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
-                        self.provider_pty_plan(
-                            &workspace,
-                            &body.id,
-                            &team.id,
-                            &body.persona_id,
-                            body.generation,
-                            self.resolve_workdir(team.workdir.as_deref())?,
-                            env,
-                        )
-                    }
+                return if body.status.stopped() {
+                    Ok(PtyTargetPlan::Stopped)
+                } else {
+                    let mut env = BTreeMap::new();
+                    env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
+                    self.provider_pty_plan(
+                        &workspace,
+                        &body.id,
+                        &team.id,
+                        &body.persona_id,
+                        body.generation,
+                        self.resolve_workdir(team.workdir.as_deref())?,
+                        env,
+                    )
                 };
             }
             if let Some(machine) = team.machines.iter().find(|item| item.id == target) {
-                let status = machine.fields.status.unwrap_or(MachineStatus::Stopped);
-                return match status {
-                    MachineStatus::Stopped => Ok(PtyTargetPlan::Stopped),
-                    MachineStatus::Running | MachineStatus::Waiting => {
-                        let mut env = BTreeMap::new();
-                        env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
-                        env.insert("GYUMU_MACHINE_ID".into(), machine.id.clone());
-                        Ok(PtyTargetPlan::Active(PtyLaunchSpec {
-                            workdir: self.resolve_workdir(team.workdir.as_deref())?,
-                            command: PtyCommand::Shell(machine.fields.command.clone()),
-                            env,
-                        }))
-                    }
+                return if machine
+                    .fields
+                    .status
+                    .unwrap_or(SessionStatus::Stopped)
+                    .stopped()
+                {
+                    Ok(PtyTargetPlan::Stopped)
+                } else {
+                    let mut env = BTreeMap::new();
+                    env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
+                    env.insert("GYUMU_MACHINE_ID".into(), machine.id.clone());
+                    Ok(PtyTargetPlan::Active(PtyLaunchSpec {
+                        workdir: self.resolve_workdir(team.workdir.as_deref())?,
+                        command: PtyCommand::Shell(machine.fields.command.clone()),
+                        env,
+                    }))
                 };
             }
         }
@@ -588,15 +622,18 @@ impl Settings {
         live.insert(SECRETARY_ID.to_owned());
         for team in &workspace.teams {
             for body in &team.bodies {
-                if !body.status.stopped() {
+                if body.status_from_osc || !body.status.stopped() {
                     live.insert(body.id.clone());
                 }
             }
             for machine in &team.machines {
-                if matches!(
-                    machine.fields.status.unwrap_or(MachineStatus::Stopped),
-                    MachineStatus::Running | MachineStatus::Waiting
-                ) {
+                if machine.status_from_osc
+                    || !machine
+                        .fields
+                        .status
+                        .unwrap_or(SessionStatus::Stopped)
+                        .stopped()
+                {
                     live.insert(machine.id.clone());
                 }
             }
@@ -620,10 +657,11 @@ impl Settings {
                     {
                         body.subagent_running = row.subagent_running;
                         body.inline_shell_running = row.inline_shell_running;
-                        if !body.status.stopped()
+                        if !body.status_from_osc
+                            && !body.status.stopped()
                             && row.effective_state == crate::core::model::RuntimeState::Running
                         {
-                            body.status = BodyStatus::Running;
+                            body.status = SessionStatus::Working;
                         }
                     }
                 }
@@ -663,6 +701,7 @@ impl Settings {
                     workspace.secretary.workdir = workdir;
                 }
                 if persona_changed || workdir_changed {
+                    workspace.secretary.status = SessionStatus::Stopped;
                     self.save_workspace(&workspace)?;
                 }
                 let mut view = workspace.secretary_view(self);
@@ -714,6 +753,36 @@ impl Settings {
 }
 
 impl Workspace {
+    fn set_pty_status(&mut self, target: &str, next: SessionStatus, from_osc: bool) -> bool {
+        let update = |status: &mut SessionStatus, reported: &mut bool| {
+            // A process can recover from an OSC error, but an operator stop retires the PTY.
+            if status.stopped() && !*reported {
+                return false;
+            }
+            let changed = *status != next || *reported != from_osc;
+            *status = next;
+            *reported = from_osc;
+            changed
+        };
+        if target == SECRETARY_ID {
+            let changed = self.secretary.status != next;
+            self.secretary.status = next;
+            changed
+        } else if let Some(body) = self.body_mut(target) {
+            update(&mut body.status, &mut body.status_from_osc)
+        } else if let Some(machine) = self
+            .teams
+            .iter_mut()
+            .flat_map(|team| &mut team.machines)
+            .find(|machine| machine.id == target)
+            && let Some(status) = &mut machine.fields.status
+        {
+            update(status, &mut machine.status_from_osc)
+        } else {
+            false
+        }
+    }
+
     fn body_mut(&mut self, id: &str) -> Option<&mut Body> {
         self.teams
             .iter_mut()
@@ -847,7 +916,8 @@ impl Workspace {
                         id: new_id("body"),
                         persona_id,
                         name,
-                        status: request.status.unwrap_or(BodyStatus::Todo),
+                        status: request.status.unwrap_or(SessionStatus::Idle),
+                        status_from_osc: false,
                         subagent_running: request.subagent_running,
                         inline_shell_running: request.inline_shell_running,
                         generation: 1,
@@ -887,6 +957,7 @@ impl Workspace {
     fn secretary_view(&self, settings: &Settings) -> Value {
         let mut view = json!({
             "persona_id": self.secretary.persona_id,
+            "status": self.secretary.status,
             "notes": self.secretary.notes,
             "chat": self.secretary.chat,
         });
@@ -902,7 +973,7 @@ impl Workspace {
             .map(|team| json!({"id": team.id, "name": team.name}))
             .collect();
         let blocked: Vec<_> = self.teams.iter().flat_map(|team| {
-            team.bodies.iter().filter(|body| body.status == BodyStatus::Blocked).map(|body| {
+            team.bodies.iter().filter(|body| matches!(body.status, SessionStatus::Ask | SessionStatus::Blocked)).map(|body| {
                 json!({"id": body.id, "name": body.name, "team_id": team.id, "team_name": team.name})
             })
         }).collect();
@@ -962,13 +1033,11 @@ impl Team {
     fn running(&self) -> bool {
         self.bodies.iter().any(|body| {
             !body.status.stopped()
-                && (body.status == BodyStatus::Running
-                    || body.subagent_running
-                    || body.inline_shell_running)
+                && (body.status.working() || body.subagent_running || body.inline_shell_running)
         }) || self
             .machines
             .iter()
-            .any(|machine| machine.fields.status == Some(MachineStatus::Running))
+            .any(|machine| machine.fields.status.is_some_and(SessionStatus::working))
     }
 
     fn change(&mut self, method: &str, path: &[&str], body: Value) -> Result<Value> {
@@ -981,6 +1050,7 @@ impl Team {
                 }
                 if let Some(status) = edit.status {
                     target.status = status;
+                    target.status_from_osc = false;
                     if status.stopped() {
                         target.subagent_running = false;
                         target.inline_shell_running = false;
@@ -1000,6 +1070,7 @@ impl Team {
                 }
                 let target = find_mut(&mut self.bodies, id, |body| &body.id)?;
                 target.generation = target.generation.checked_add(1).ok_or_else(invalid)?;
+                target.status_from_osc = false;
                 Ok(json!(target))
             }
             ("DELETE", ["bodies", id]) => {
@@ -1011,13 +1082,14 @@ impl Team {
             ("POST", ["machines"]) => {
                 let mut fields: MachineEdit = serde_json::from_value(body)?;
                 fields.name = Some(nonempty(fields.name.take().ok_or_else(invalid)?)?);
-                fields.status.get_or_insert(MachineStatus::Stopped);
+                fields.status.get_or_insert(SessionStatus::Stopped);
                 fields.permissions.get_or_insert_with(BTreeMap::new);
                 fields.unread.get_or_insert(0);
                 added(
                     &mut self.machines,
                     Machine {
                         id: new_id("machine"),
+                        status_from_osc: false,
                         fields,
                     },
                 )
@@ -1030,7 +1102,10 @@ impl Team {
                     .map(nonempty)
                     .transpose()?
                     .or(target.fields.name.take());
-                target.fields.status = edit.status.or(target.fields.status);
+                if let Some(status) = edit.status {
+                    target.fields.status = Some(status);
+                    target.status_from_osc = false;
+                }
                 target.fields.permissions = edit.permissions.or(target.fields.permissions.take());
                 target.fields.unread = edit.unread.or(target.fields.unread);
                 target.fields.command = edit.command.or(target.fields.command.take());

@@ -31,13 +31,17 @@ html, #screen, .sidebar, .team-tree, .party-roster, .party-detail, .chat-log, .t
 .osc-strip pre, .diff-view, .search-results, .model-menu, dialog, .preview, textarea {
   scrollbar-gutter: stable;
 }
-html { overflow: hidden scroll; }
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: #101b28; }
-::-webkit-scrollbar-thumb { background: #436884; }
-::-webkit-scrollbar-thumb:hover { background: var(--glow); }
+html { overflow-x: hidden; overflow-y: scroll; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-track { background: #090F18; border-left: 1px solid var(--line); }
+::-webkit-scrollbar-track:horizontal { border-left: 0; border-top: 1px solid var(--line); }
+::-webkit-scrollbar-thumb { background: rgba(138,207,255,.22); border: 1px solid var(--border); border-radius: 0px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(138,207,255,.40); border-color: var(--glow); }
+::-webkit-scrollbar-thumb:active { background: rgba(138,207,255,.55); border-color: var(--glow-core); }
+::-webkit-scrollbar-corner { background: #090F18; }
 @supports not selector(::-webkit-scrollbar) {
-  * { scrollbar-width: thin; scrollbar-color: #436884 #101b28; }
+  * { scrollbar-width: thin; scrollbar-color: rgba(138,207,255,.32) #090F18; }
 }
 body { margin: 0; min-width: 0; }
 h1, h2, h3, p, figure, pre, ul { margin: 0; }
@@ -51,13 +55,23 @@ button, select, input, textarea { font: inherit; color: inherit; }
 button, select, input, textarea { background: var(--surface); border: var(--border-w) solid var(--border); padding: 8px 12px; min-width: 0; }
 button, select { cursor: pointer; }
 button, input, select, .status-tag, .generation { height: 32px; line-height: 30px; padding-block: 0; }
-button { position: relative; width: 88px; max-width: 100%; flex-shrink: 0; }
+button { position: relative; width: auto; max-width: 100%; flex-shrink: 0; gap: 6px; }
+.button-with-icon { display: inline-flex; align-items: center; justify-content: center; }
 input, select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+select {
+  appearance: none; color: var(--text); max-width: 100%; padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23A0B4C8' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 14px 14px;
+}
+:is(button, input, select, textarea):hover:not(:disabled, [aria-disabled=true]) { border-color: var(--glow); background-color: var(--surface-raised); }
+:is(button, input, select, textarea):focus-visible:not(:disabled, [aria-disabled=true]) { border-color: var(--glow-core); }
+select option, select optgroup { background-color: #0d1624; color: var(--text); }
+select option:checked { background-color: #162a42; color: var(--glow-core); }
 button, .button-label, .entry-name, .section-label, .permission-row > span, .page-title > h1 {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-button:hover:not(:disabled), .roster-row:hover { background: var(--surface-raised); transition: background-color 140ms; }
-button:disabled, input:disabled { border-color: var(--disabled); color: var(--disabled); cursor: default; }
+.roster-row:hover { background: var(--surface-raised); transition: background-color 140ms; }
+:is(button, input, select, textarea):disabled { border-color: var(--disabled); color: var(--disabled); cursor: default; }
 button[hidden], input[hidden], [hidden] { display: none !important; }
 :focus-visible { outline: var(--border-w) solid var(--glow-core); outline-offset: 2px; box-shadow: 0 0 6px var(--glow); }
 button[aria-pressed=true]:not(.pixel-grid button), .roster-row.selected, .primary {
@@ -66,17 +80,16 @@ button[aria-pressed=true]:not(.pixel-grid button), .roster-row.selected, .primar
   background: var(--surface-raised);
 }
 svg { display: block; }
-.icon { width: 18px; height: 18px; flex: none; }
+.icon { width: 16px; height: 16px; flex: none; }
 .icon-button { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 0px; }
 .icon-button[aria-disabled=true] { border-color: var(--disabled); color: var(--disabled); cursor: default; }
 .icon-button[aria-checked=true] { border-color: var(--glow); color: var(--glow-core); }
-.icon-button[aria-checked=true] .switch-thumb { transform: translateX(8px); }
+.icon-button[aria-checked=true] .switch-thumb { transform: translateX(7px); }
 #notification { overflow: visible; }
-#notification .icon { translate: -3px 0; }
 .notification-count {
   position: absolute; top: -2px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px;
   display: inline-flex; align-items: center; justify-content: center; line-height: 1;
-  border-radius: 999px; background: #D93B54; color: #FFFFFF; font: 11px/1 var(--mono); pointer-events: none;
+  border-radius: 0px; background: #D93B54; color: #FFFFFF; font: 11px/1 var(--mono); pointer-events: none;
 }
 .lumen-tooltip {
   position: fixed; inset: auto; z-index: 11; margin: 0; width: max-content; max-width: calc(100% - 16px);
@@ -98,6 +111,7 @@ svg { display: block; }
 .masthead { position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: var(--border-w) solid var(--line); }
 .topline { display: grid; grid-template-columns: 208px minmax(180px, 440px) auto; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 24px; }
 .brand, .header-actions, .window-controls, .actions, .panel-title, .page-title, .tabs, .meter-line, .slot-footer, .connection-bar { display: flex; align-items: center; gap: 8px; }
+.panel-title { justify-content: space-between; }
 .brand { gap: 12px; white-space: nowrap; font-weight: 500; letter-spacing: .11em; font-size: 16px; }
 .sprite, .emblem { display: grid; place-items: center; padding: 0; }
 .sprite svg, .emblem svg { margin: auto; display: block; }
@@ -105,38 +119,53 @@ svg { display: block; }
 .emblem > * { width: 100%; height: 100%; object-fit: contain; display: block; }
 .header-actions, .window-controls { justify-content: end; flex-wrap: nowrap; white-space: nowrap; }
 .window-controls { border-left: var(--border-w) solid var(--line); padding-left: 8px; }
-.window-controls .icon-button, #notification { border-color: transparent; background: none; }
 .search-wrap { position: relative; }
 .search-box { position: relative; display: block; }
 .search-box .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
 #global-search { width: 100%; padding-left: 40px; }
 ::placeholder { color: var(--muted); opacity: 1; }
-.search-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; padding: 8px; display: grid; gap: 4px; max-height: 60vh; overflow: hidden scroll; background: #142537; border: var(--border-w) solid var(--border); }
+.search-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; padding: 8px; display: grid; gap: 4px; max-height: 60vh; overflow-x: hidden; overflow-y: scroll; background: #142537; border: var(--border-w) solid var(--border); }
 .search-results button { width: 100%; text-align: left; }
 .shell { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 4fr); padding: 0; min-height: calc(100dvh - 66px); }
-.sidebar { display: flex; flex-direction: column; min-width: 0; gap: 16px; border-right: 1px solid var(--line); }
+.sidebar {
+  --sidebar-inset: 8px;
+  --nav-padding: 12px;
+  display: flex; flex-direction: column; min-width: 0; gap: 16px; border-right: var(--border-w) solid var(--line);
+}
 .sidebar-heading, .page-title { height: 48px; border-bottom: 1px solid var(--line); }
 .sidebar-heading { display: flex; align-items: center; padding-inline: 12px; }
-.sidebar > :not(.sidebar-heading) { margin-inline: 8px; }
+.sidebar > :not(.sidebar-heading) { margin-inline: var(--sidebar-inset); }
 .navigation, .team-tree { display: grid; gap: 4px; }
-.navigation button, .team-tree button { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; border-color: transparent; background: transparent; }
+.navigation button, .team-tree button { display: flex; align-items: center; text-align: left; width: 100%; }
+.navigation button { padding-inline: var(--nav-padding); }
 .navigation .icon { color: var(--muted); }
 .navigation [aria-pressed=true] .icon { color: var(--glow-core); }
 .team-nav { border-top: var(--border-w) solid var(--line); }
-.team-nav .panel-title { height: 40px; padding-left: 12px; }
-.team-tree { margin-left: 12px; border-left: var(--border-w) solid var(--line); }
-.team-tree button::before { content: ""; width: 8px; flex: none; border-top: var(--border-w) solid var(--line); }
+.team-nav .panel-title { height: 40px; padding-left: calc(var(--nav-padding) + var(--border-w)); }
+.team-tree {
+  align-content: start; height: fit-content;
+  margin-left: calc(var(--border-w) + var(--nav-padding) + 16px / 2);
+  border-left: var(--border-w) solid var(--line);
+}
+.team-tree button { margin-left: 0; padding-left: 0; }
+.team-tree button::before {
+  content: ""; width: 8px; flex: none; margin-left: calc(-1 * var(--border-w)); border-top: var(--border-w) solid var(--line);
+}
 .sidebar-footer { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; }
 .sidebar-versions, .guide-versions { font: 12px/16px var(--mono); color: var(--muted); }
-.sidebar-versions { flex: none; width: 15ch; height: 32px; margin-inline: 8px; white-space: nowrap; }
-.sidebar-versions span { display: block; }
+.sidebar-versions {
+  flex: none; height: 32px; padding-inline: calc(var(--nav-padding) + var(--border-w)); white-space: nowrap;
+}
+.sidebar-versions span { display: block; overflow: hidden; text-overflow: ellipsis; }
 .sidebar-versions:has(span:nth-child(3)) { height: 48px; }
 .summary .meter-line + .gauge + .meter-line { margin-top: 12px; }
 main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .page-title { padding-inline: 24px; }
 .page-title > h1, .entry-name, .overview-card > .panel-title > h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .heading-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; flex-wrap: nowrap; }
-.heading-actions > select { flex: none; }
+.heading-actions > select { flex: none; min-width: 152px; }
+#team-switch { width: clamp(152px, 20vw, 260px); }
+#secretary-persona, #modal-form select { min-width: min(100%, 176px); }
 .page-title + * { margin: 16px 24px 24px; }
 .team-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; height: auto; padding-block: 8px; }
 .team-workdir { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -144,10 +173,12 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .overview-grid { align-items: start; }
 .overview-grid, .layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .overview-card { display: grid; grid-template-rows: 45px auto auto; gap: 16px; }
-.overview-card .panel-title > button { width: 112px; flex: none; font-size: 12px; padding-inline: 8px; }
-.overview-card > .panel-title, .team-nav > .panel-title, .roster-group > .panel-title { justify-content: space-between; }
+.overview-card > .panel-title > button { font-size: 12px; }
 .overview-card > .panel-title { padding-bottom: 12px; border-bottom: var(--border-w) solid var(--line); }
+.overview-card, .party-roster { --roster-row-padding: 4px; --roster-rail: calc(var(--roster-row-padding) + var(--border-w)); }
+.overview-card > .panel-title, .roster-group > :is(.panel-title, .empty) { padding-inline: var(--roster-rail); }
 .panel, .summary { border: var(--border-w) solid var(--line); background: var(--surface); padding: 16px; box-shadow: inset 0 0 3px rgba(138,207,255,.14); }
+.summary { padding-inline: var(--nav-padding); }
 .roster-group h3, .muted, .small { color: var(--muted); }
 .roster-group h3 { letter-spacing: .04em; }
 .small { font-size: 12px; }
@@ -156,30 +187,35 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
   display: flex; align-items: center; gap: 4px; min-width: 0;
 }
 .roster-row, .agent-list > li { height: 44px; background: var(--surface); border: var(--border-w) solid transparent; }
-.roster-row { padding-inline: 4px; }
+.roster-row { padding-inline: var(--roster-row-padding); }
 .agent-list > li { display: grid; align-items: center; }
 .detail-heading { min-height: 40px; }
 .roster-entry, .detail-name, .agent-row { flex: 1; padding: 0; }
+.roster-entry, .agent-row { gap: 6px; }
 .agent-row { width: 100%; }
 .roster-row .roster-entry, .roster-row button.roster-entry[aria-pressed=true] { overflow: visible; border: 0; box-shadow: none; background: transparent; text-align: left; }
 .roster-entry .sprite, .detail-name .sprite { width: 28px; height: 28px; }
-.agent-row { gap: 8px; padding-inline: 8px; background: var(--surface); border-color: transparent; text-align: left; }
+.agent-row { padding-inline: 12px; background: var(--surface); text-align: left; }
 .agent-row .sprite { width: 24px; height: 24px; }
 .generation { width: 56px; flex: none; text-align: right; color: var(--glow-core); font-size: 12px; }
 .status-tag { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 72px; text-align: center; font-size: 12px; padding: 0; border: var(--border-w) solid var(--line); color: var(--muted); }
 .generation, .status-tag, .status-tag > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.status-tag[data-status=running] { color: var(--glow-core); border-color: var(--border); }
-.status-tag[data-status=blocked], .status-tag[data-status=cancelled], .disconnected { color: var(--danger); }
+.status-tag[data-status=working], .status-tag[data-status=running] { color: var(--glow-core); border-color: var(--border); }
+.status-tag[data-status=ask] { color: var(--glow); border-color: var(--glow); }
+.status-tag[data-status=idle] { color: var(--muted); }
+.status-tag:is([data-status=stop], [data-status=stopped], [data-status=blocked], [data-status=error], [data-status=cancelled]), .disconnected { color: var(--danger); }
+.status-tag.machine-status { width: 84px; gap: 4px; }
+.status-tag .sprite { width: 16px; height: 16px; }
 .slot-indicator { display: inline-grid; place-items: center; width: 18px; height: 32px; color: var(--glow); }
 .sprite { width: 40px; height: 40px; flex: none; }
 .sprite > * { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 0 2px rgba(138,207,255,.44)); }
 .sprite > img.machine-art, .sprite > img.slime-art { image-rendering: auto; }
 .model-combo { position: relative; display: flex; align-items: center; }
 .model-combo input { flex: 1; padding-right: 32px; }
-.model-combo-toggle { position: absolute; right: 0; top: 0; width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
-.model-combo-toggle:hover { color: var(--glow-core); background: transparent; }
-.model-menu { position: absolute; top: calc(100% + 4px); inset-inline: 0; z-index: 8; display: grid; gap: 4px; padding: 6px; background: #142537; border: var(--border-w) solid var(--border); box-shadow: 0 0 8px rgba(138,207,255,.22); max-height: 220px; overflow: hidden scroll; }
-.model-menu button { width: 100%; height: 32px; padding: 0 8px; text-align: left; justify-content: flex-start; border-color: transparent; background: var(--surface); }
+.model-combo-toggle { position: absolute; right: 0; top: 0; color: var(--muted); }
+.model-combo-toggle:hover { color: var(--glow-core); }
+.model-menu { position: absolute; top: calc(100% + 4px); inset-inline: 0; z-index: 8; display: grid; gap: 4px; padding: 6px; background: #142537; border: var(--border-w) solid var(--border); box-shadow: 0 0 8px rgba(138,207,255,.22); max-height: 220px; overflow-x: hidden; overflow-y: scroll; }
+.model-menu button { width: 100%; text-align: left; }
 .model-menu button:hover, .model-menu button[aria-selected="true"] { border-color: var(--glow); background: var(--surface-raised); color: var(--glow-core); }
 .empty { padding-block: 8px; color: var(--muted); }
 .layout { align-items: start; }
@@ -213,7 +249,7 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .command-line { display: block; color: var(--glow-core); font-size: 13px; }
 .terminal {
   position: relative; flex: 1; min-width: 0; min-height: 200px; max-height: none;
-  overflow: hidden scroll; background: #070c14; color: var(--glow-core);
+  overflow-x: hidden; overflow-y: scroll; background: #070c14; color: var(--glow-core);
   font: 14px/20px var(--mono); font-variant-ligatures: none; direction: ltr;
 }
 .terminal-content { position: relative; }
@@ -235,9 +271,11 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .terminal-hint { visibility: hidden; white-space: nowrap; }
 :has(> .terminal[data-writable="true"]:not(:focus-within)) > .statusbar .terminal-hint { visibility: visible; }
 .osc-strip { padding: 4px 12px; font-size: 12px; }
-.osc-strip summary { cursor: pointer; }
-.osc-strip pre { max-height: 7em; margin: 4px 0 0; overflow: hidden scroll; white-space: pre-wrap; }
-.chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow: hidden scroll; }
+details > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details[open] > summary > .icon { transform: rotate(90deg); }
+.osc-strip pre { max-height: 7em; margin: 4px 0 0; overflow-x: hidden; overflow-y: scroll; white-space: pre-wrap; }
+.chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow-x: hidden; overflow-y: scroll; }
 .chat-panel { display: flex; flex-direction: column; gap: 8px; }
 .chat-panel > :not(.chat-log) { flex: none; }
 .chat-composer { display: grid; gap: 4px; }
@@ -247,7 +285,6 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
   resize: none;
 }
 .chat-composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
-.chat-composer-bar button { padding: 2px 6px; }
 .briefing-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .briefing-gallery figure { margin: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface); }
 .briefing-gallery button { width: 100%; text-align: left; text-overflow: ellipsis; overflow: hidden; }
@@ -314,7 +351,7 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .input-line { display: grid; grid-template-columns: minmax(0, 1fr) 88px; align-items: center; gap: 8px; }
 .tabs { padding-bottom: 8px; border-bottom: var(--border-w) solid var(--line); }
 .tabs button { width: 120px; height: 32px; text-align: center; }
-.body-tabs button { width: 96px; padding-inline: 4px; }
+.body-tabs button { width: 96px; }
 .slot-editor { display: block; width: 100%; min-height: 136px; margin-block: 12px; resize: vertical; font-family: var(--mono); }
 .slot-footer { justify-content: space-between; }
 .command-grid { align-items: stretch; }
@@ -324,12 +361,12 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .equipment-row { display: grid; grid-template-columns: minmax(0, 1fr) 32px; height: 32px; min-width: 0; }
 .equipment-row:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 .equipment-name { flex: 1; width: 100%; height: 32px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.equipment-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
-.equipment-check { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--border); font: 800 12px/1 var(--mono); }
+.equipment-check { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--border); }
+.equipment-check .icon { visibility: hidden; }
 .equipment-toggle[aria-checked=true] .equipment-check {
   border-color: #59e1e7; color: var(--glow-core); box-shadow: inset 0 0 4px #59e1e7, 0 0 6px #59e1e7;
 }
-.equipment-toggle[aria-checked=true] .equipment-check::before { content: "✓"; }
+.equipment-toggle[aria-checked=true] .equipment-check .icon { visibility: visible; }
 .equipment-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .equipment-detail-actions > span { flex: 1 1 128px; overflow-wrap: anywhere; }
 .equipment-edit { width: auto; }
@@ -337,7 +374,7 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .permission-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); align-items: center; gap: 8px; }
 .permission-row > span { white-space: normal; overflow-wrap: anywhere; }
-.permission-row button { width: 68px; padding-inline: 4px; }
+.permission-row button { width: 68px; }
 [data-action="window-restore"] { width: 160px; }
 [data-action="notification-item"] { width: 100%; text-align: left; }
 .detail-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -360,12 +397,12 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .notice:empty { display: none; }
 dialog .notice { position: static; margin: 0 12px 12px; }
 #window-reopen { padding: 24px; }
-.secretary-slot { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; }
-.secretary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--surface-raised); }
+.secretary-slot { flex: none; border-top: var(--border-w) solid var(--line); padding-block: 8px; }
+.secretary-toggle { display: flex; align-items: center; width: 100%; text-align: left; background: var(--surface-raised); }
 .secretary-toggle .sprite { width: 24px; height: 24px; }
-textarea { overflow: hidden scroll; }
+textarea { overflow-x: hidden; overflow-y: scroll; }
 dialog {
-  width: min(576px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden scroll;
+  width: min(576px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: scroll;
   color: var(--text); background: rgba(16,29,43,.94); border: var(--border-w) solid var(--border);
   padding: 16px; box-shadow: 0 0 3px rgba(138,207,255,.36);
 }
@@ -374,31 +411,38 @@ dialog::backdrop { background: rgba(9,15,24,.72); }
 dialog#secretary-panel[open] {
   position: fixed; inset: 0; margin: auto; display: flex; flex-direction: column;
   width: min(760px, calc(100vw - 48px)); height: min(78dvh, 680px);
-  max-width: none; max-height: none; padding: 16px; overflow: hidden;
+  max-width: none; max-height: none; padding: 16px; overflow-x: hidden; overflow-y: scroll;
 }
 .secretary-panel::backdrop { background: rgba(9,15,24,.48); }
 .secretary-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .secretary-content > :not(.chat-log):not(.secretary-cli) { flex: none; }
-.secretary-settings { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: end; }
-.secretary-settings button { width: 64px; }
+.secretary-settings { border: var(--border-w) solid var(--border); background: var(--surface); }
+.secretary-settings > summary { min-height: 30px; padding-inline: 12px; white-space: nowrap; }
+.secretary-settings-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#secretary-persona-form {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px; align-items: end; padding: 12px; border-top: var(--border-w) solid var(--line);
+}
 .secretary-cli { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .secretary-cli > :not(.terminal) { flex: none; }
 .secretary-cli .terminal { min-height: 0; }
 .secretary-feedback:empty { display: none; }
 .secretary-queries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.secretary-queries button { width: 100%; height: 32px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.secretary-panel .panel-title, #modal-form > .panel-title { justify-content: space-between; }
+.secretary-queries button { width: 100%; }
+#modal-footer { justify-content: flex-end; }
 .secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
 #modal.danger, #modal.danger #modal-submit { border-color: #FF9CA5; }
 #modal.danger #modal-submit { color: #FF9CA5; }
 #modal-content { display: grid; gap: 12px; }
-.preview { max-height: 45vh; overflow: hidden scroll; }
+.preview { max-height: 45vh; overflow-x: hidden; overflow-y: scroll; }
 .icon-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
 .icon-slots { display: flex; flex-wrap: wrap; gap: 8px; }
 .icon-slots .icon-choice { width: auto; min-width: 68px; }
 .icon-tools { flex-wrap: wrap; }
 .clear-state-icon, .back-to-icons { width: auto; }
 .osc-settings { display: grid; gap: 8px; }
+.notification-item > button { width: 100%; text-align: left; }
+.notification-item > p { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .icon-choice { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 4px; width: 100%; height: 80px; }
 .icon-choice .sprite { width: 48px; height: 48px; }
 .icon-choice .button-label { max-width: 100%; line-height: 1.2; }
@@ -443,21 +487,21 @@ dialog#secretary-panel[open] {
   body { display: flex; flex-direction: column; }
   .masthead { flex: none; position: static; }
   #workspace.shell { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
-  .sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden scroll; }
+  .sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: scroll; }
   .sidebar-heading, .navigation, .team-nav > .panel-title, .sidebar-footer, .summary { flex: none; }
-  .team-nav { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .team-tree { flex: 1; min-height: 0; align-content: start; overflow: hidden scroll; }
-  #screen { height: 100%; min-height: 0; overflow: hidden scroll; }
+  .team-nav { flex: 1; min-height: 76px; display: flex; flex-direction: column; overflow: hidden; }
+  .team-tree { flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: scroll; }
+  #screen { height: 100%; min-height: 0; overflow-x: hidden; overflow-y: scroll; }
   #screen[data-tab="party"] { display: flex; flex-direction: column; overflow: hidden; }
   #screen[data-tab="party"] > .page-title { flex: none; }
   .party-layout {
     flex: 1; min-height: 0; margin: 16px 24px 24px; align-items: stretch; overflow: hidden;
     grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
   }
-  .party-roster { min-height: 0; align-content: start; overflow: hidden scroll; }
+  .party-roster { min-height: 0; align-content: start; overflow-x: hidden; overflow-y: scroll; }
   .party-detail { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
   .party-detail > :not(.chat-panel):not(.terminal) { flex: none; }
-  .party-detail:not(.body-chat-detail) { overflow: hidden scroll; }
+  .party-detail:not(.body-chat-detail) { overflow-x: hidden; overflow-y: scroll; }
   .chat-panel, .chat-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
   .party-detail > .terminal { min-height: 120px; }
 }
@@ -466,7 +510,7 @@ dialog#secretary-panel[open] {
   .layout, .party-layout, .overview-grid {
     grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; overflow: visible;
   }
-  #screen[data-tab="party"] { overflow: hidden scroll; }
+  #screen[data-tab="party"] { overflow-x: hidden; overflow-y: scroll; }
   .party-roster, .layout > :first-child { order: 2; overflow: visible; }
   .party-detail, .layout > :nth-child(2) {
     order: 1; height: auto; min-height: calc(100dvh - 144px); display: flex; flex-direction: column; overflow: visible;
@@ -482,11 +526,10 @@ dialog#secretary-panel[open] {
 @media (max-width: 560px) {
   dialog#secretary-panel[open] { width: calc(100vw - 24px); height: calc(100dvh - 24px); padding: 12px; }
   .secretary-content { gap: 8px; }
-  .secretary-settings { grid-template-columns: minmax(0, 1fr) auto; }
-  .secretary-settings .field:first-child { grid-column: 1 / -1; }
+  #secretary-persona-form { grid-template-columns: minmax(0, 1fr) auto; }
+  #secretary-persona-form .field:first-child { grid-column: 1 / -1; }
 }
 @media (max-height: 480px) {
-  dialog#secretary-panel[open] { overflow: hidden scroll; }
   .secretary-content { min-height: 360px; }
 }
 @media (width < 720px) {
@@ -500,10 +543,9 @@ dialog#secretary-panel[open] {
   .page-title { padding-inline: 8px; }
   .page-title > h1 { font-size: 20px; }
   .page-title + * { margin-inline: 8px; }
-  #team-switch { width: 112px; }
-  .navigation, .team-tree { display: flex; flex-wrap: wrap; }
-  .navigation button, .team-tree button { width: 144px; font-size: 12px; padding: 0 8px; gap: 4px; }
-  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
+  .navigation { grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); }
+  .navigation button, .team-tree button { font-size: 12px; }
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-block: 8px; }
   .summary .meter-line + .gauge + .meter-line { margin: 0; }
   .summary .gauge { grid-row: 2; }
   .chat-panel .chat-log { min-height: 420px; }
@@ -526,7 +568,7 @@ dialog#secretary-panel[open] {
       <span>GYUMU-UI</span>
     </div>
     <div class="search-wrap">
-      <label class="search-box"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+      <label class="search-box"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4"/><path d="m9.5 9.5 4 4"/></svg>
         <input type="search" id="global-search" aria-label="エージェント格・ボディ・機械・チームを検索" aria-controls="search-results" autocomplete="off" placeholder="エージェント格・ボディ・機械・チームを検索">
       </label>
       <div class="search-results" id="search-results" aria-label="検索結果" hidden></div>
@@ -578,7 +620,7 @@ dialog#secretary-panel[open] {
 let versions = {};
 let updateStatus = null;
 let updateChecking = false;
-const slimeStateFiles = { IDLE: "idle", ASK: "ask", RUNNING: "running", STOP: "stop" };
+const slimeStateFiles = { IDLE: "idle", ASK: "ask", STOP: "stop", WORKING: "running" };
 const sprites = {
   base: ["素体", "/assets/icons/base"],
   universal: ["万能型", "/assets/icons/universal"],
@@ -603,20 +645,17 @@ const executionPermissions = {
   allow_workspace_read: "チーム状況・通知参照"
 };
 const statuses = {
-  ask: "確認待ち (ask)",
-  running: "稼働中 (running)", waiting: "待機中 (waiting)", blocked: "保留 (blocked)",
-  todo: "未着手 (todo)", done: "完了 (done)", cancelled: "中止 (cancelled)"
+  idle: "待機中 (IDLE)", ask: "確認待ち (ASK)", stopped: "停止 (STOP)", working: "稼働中 (WORKING)"
 };
 const iconSlots = {
   base: ["基本アイコン", "基本アイコン"],
   IDLE: ["IDLE", "待機中・未着手"],
-  RUNNING: ["RUNNING", "稼働中"],
   ASK: ["ASK", "確認待ち"],
-  STOP: ["STOP", "保留・完了・中止"]
+  STOP: ["STOP", "停止・中止"],
+  WORKING: ["WORKING", "稼働中"]
 };
-const machineStatuses = { running: "稼働中", waiting: "待機中", stopped: "停止" };
 const permissions = { read: "参照のみ", operate: "操作可", none: "なし" };
-const disconnectStatuses = ["blocked", "done", "cancelled"];
+const disconnectStatuses = ["stop", "stopped", "error", "cancelled", "completed", "exited"];
 const pixelPalette = ["#18223d", "#527786", "#f4cd72", "#e785a6", "#68bd96", "#fffdf5"];
 const libraryKinds = {
   skills: { label: "スキル" },
@@ -653,6 +692,7 @@ const personaNotes = new Map();
 const policyDrafts = new Map();
 const terminals = new Map();
 const oscUnread = new Map();
+const oscDetails = new Map();
 const modelDrafts = new Map();
 const modelTimers = new Map();
 let slotIndex = 0;
@@ -667,7 +707,7 @@ let ptyFailure;
 let ptySnapshotReceived = false;
 let permissionPage = 0;
 let machineActor = "operator";
-const secretarySession = { id: "secretary", status: "running" };
+const secretarySession = { id: "secretary", status: "idle" };
 let secretaryView = "chat";
 let secretaryDraft = "";
 let secretaryBusy = false;
@@ -790,14 +830,22 @@ async function saveMedia(changes) {
 }
 
 const personaIconKey = id => "persona-icons:" + id;
-const personaIcons = id => media.get(personaIconKey(id));
+const personaIcons = id => {
+  const saved = media.get(personaIconKey(id));
+  if (!saved) return;
+  const legacyWorkingKey = slimeStateFiles.WORKING.toUpperCase();
+  const { [legacyWorkingKey]: working, ...icons } = saved;
+  if (working && !icons.WORKING) icons.WORKING = working;
+  return icons;
+};
 const baseIcon = agent => personaIcons(agent.id)?.base ?? agent.icon;
 
-function bodyIconState(body) {
-  if (!body) return "IDLE";
-  if (disconnectStatuses.includes(body.status)) return "STOP";
-  if (body.status === "running" || body.subagentRunning || body.inlineShellRunning) return "RUNNING";
-  if (body.status === "ask" || body.briefings?.some(briefing => briefing.answer == null)) return "ASK";
+function bodyIconState(session) {
+  if (!session) return "IDLE";
+  const { status } = session;
+  if (session.disconnected || disconnectStatuses.includes(status)) return "STOP";
+  if (status === "working" || status === "running" || session.subagentRunning || session.inlineShellRunning) return "WORKING";
+  if (status === "ask" || status === "blocked" || session.briefings?.some(briefing => briefing.answer == null)) return "ASK";
   return "IDLE";
 }
 
@@ -869,6 +917,14 @@ function normalizeBriefing(briefing) {
   };
 }
 
+function applySecretary(data) {
+  state.secretary = data;
+  secretarySession.status = data.status ?? "idle";
+}
+
+// Persisted workspace "blocked" is a manual PTY stop. OSC blocking is saved as "ask".
+const workspaceSessionStatus = status => status === "blocked" ? "stopped" : status;
+
 function applyWorkspace(data) {
   versions = { ...data.versions, ...versions };
   state.library = Object.fromEntries(Object.keys(libraryKinds).map(kind => [kind, data.library[kind].map(item => ({
@@ -877,23 +933,28 @@ function applyWorkspace(data) {
   }))]));
   const notificationDetails = data.notification_details ?? [];
   oscUnread.clear();
-  for (const { target, payload } of notificationDetails) {
+  oscDetails.clear();
+  for (const { target, payload, detail } of notificationDetails) {
     const machine = data.teams.flatMap(team => team.machines).find(item => item.id === target);
     const rule = machineOscRules.get(target) ?? machine?.osc_rule ?? machine?.oscRule
       ?? (machine && state.library.machines.find(template => template.command === machine.command)?.oscRule);
-    if (matchesOscRule(rule, payload)) oscUnread.set(target, (oscUnread.get(target) ?? 0) + 1);
+    if (matchesOscRule(rule, payload)) {
+      oscUnread.set(target, (oscUnread.get(target) ?? 0) + 1);
+      oscDetails.set(target, detail ?? payload);
+    }
   }
   state.teams = data.teams.map(team => {
     const bodies = team.bodies.map(body => {
       const storedIds = new Set(body.chat.map(entry => entry.id));
       const replies = findBody(body.id)?.chat.filter(entry => entry.id && !entry.human && !storedIds.has(entry.id)) ?? [];
       return {
-        ...body, chat: [...body.chat, ...replies], agentId: body.persona_id, gen: body.generation, sessionId: body.id,
+        ...body, status: workspaceSessionStatus(body.status), chat: [...body.chat, ...replies],
+        agentId: body.persona_id, gen: body.generation, sessionId: body.id,
         briefings: team.briefings.filter(item => item.body_id === body.id).map(normalizeBriefing)
       };
     });
     const machines = team.machines.map(machine => ({
-      ...machine, status: machine.status ?? "stopped", grants: machine.permissions ?? {},
+      ...machine, status: workspaceSessionStatus(machine.status ?? "stopped"), grants: machine.permissions ?? {},
       unread: (machine.unread ?? 0) + (oscUnread.get(machine.id) ?? 0),
       runningCommand: machine.command ?? "", sessionId: machine.id,
       oscRule: machineOscRules.get(machine.id) ?? machine.osc_rule ?? machine.oscRule
@@ -909,7 +970,7 @@ function applyWorkspace(data) {
     };
   });
   state.agents = data.personas.map(normalizePersona);
-  state.secretary = data.secretary;
+  applySecretary(data.secretary);
   state.unread = data.unread_notifications;
   const targets = new Set(state.teams.flatMap(team => [...team.bodies, ...team.machines].map(item => item.id)));
   for (const id of oscUnread.keys()) if (id !== secretarySession.id && !targets.has(id)) oscUnread.delete(id);
@@ -1688,8 +1749,8 @@ function sendTerminalInput(element, data, follow = true) {
   return true;
 }
 
-function bodySessionRunning(body) {
-  return !disconnectStatuses.includes(body.status);
+function bodySessionRunning(session) {
+  return bodyIconState(session) !== "STOP" || (session.status_from_osc && session.id === ptyTarget);
 }
 
 function sendWS(message) {
@@ -1704,7 +1765,7 @@ function syncPTY() {
   const machine = visible ? activeMachine() : undefined;
   const body = visible && !machine && bodyView === "pty" ? activeBody() : undefined;
   const target = secretaryCliVisible() && !document.hidden ? secretarySession.id :
-    machine && machine.status !== "stopped" && machineAccess(machine) !== "none" ? machine.id :
+    machine && bodySessionRunning(machine) && machineAccess(machine) !== "none" ? machine.id :
     body && bodySessionRunning(body) ? body.id : undefined;
   if (target === ptyTarget) return false;
   if (ptyTarget) sendWS({ type: "pty.detach" });
@@ -1799,6 +1860,21 @@ function onSocketMessage(event) {
     case "state.changed":
       scheduleRefresh();
       break;
+    case "status.changed": {
+      const session = target === secretarySession.id ? secretarySession : findBody(target) ??
+        state.teams.flatMap(team => team.machines).find(item => item.id === target);
+      if (session) {
+        session.status = message.status;
+        session.disconnected = false;
+        session.status_from_osc = message.source === "osc7501";
+        if (session === secretarySession) state.secretary.status = message.status;
+        refreshSerial++;
+        if (!writePending && !composingInputs.has(document.activeElement)) render(undefined, true);
+        else updateSecretaryStatus();
+      }
+      scheduleRefresh();
+      break;
+    }
     case "pty.attached":
       if (target !== ptyTarget) break;
       ptyAttachment = target;
@@ -1876,7 +1952,7 @@ function onSocketMessage(event) {
       const protocol = { osc7501: "7501", osc7577: "7577" }[message.protocol];
       if (!protocol || typeof target !== "string") break;
       const { osc } = terminalBuffer(target);
-      osc.push(protocol + "  " + message.payload);
+      osc.push(protocol + "  " + (message.detail ?? message.payload));
       if (osc.length > 100) osc.shift();
       const terminal = (target === secretarySession.id ? secretaryPanel : screen).querySelector(".terminal");
       if (terminal?.dataset.target === target) updateOscStrip(terminal, osc);
@@ -1937,28 +2013,34 @@ const sprite = (key, draftIcon, iconState) => '<span class="sprite">' + spriteAr
 const action = (name, label, attributes = "") =>
   `<button type="button" data-action="${name}" ${attributes}>${label}</button>`;
 const utilityIcons = {
-  bell: '<path d="M4 12.5H3l1.5-2v-4a4.5 4.5 0 0 1 9 0v4l1.5 2H4Zm3 2.5h4"/>',
-  nametag: '<path d="M2.5 3.5h13v11h-13zM5 11.5v-1.25h4v1.25m1.5-4h3m-3 3h3"/><circle cx="7" cy="7.25" r="1.25"/>',
-  user: '<circle cx="9" cy="5.5" r="2.5"/><path d="M3.5 15v-1.5a5.5 5.5 0 0 1 11 0V15z"/>',
-  switch: '<path d="M1.5 5.5h15v7h-15z"/><path class="switch-thumb" d="M3.5 7.5h3v3h-3z"/>',
-  minimize: '<path d="M3 12.5h12"/>',
-  expand: '<path d="M3.5 3.5h11v11h-11z"/>',
-  close: '<path d="m4 4 10 10M14 4 4 14"/>',
-  add: '<path d="M9.5 3v12M3.5 9h12"/>',
-  machine: '<path d="M2.5 3.5h13v9h-13zM9 12.5V15m-4 0h8M4.5 6l2 2-2 2m4 0h4"/>',
-  status: '<path d="M2 5.5h13m-3-3 3 3-3 3M16 12.5H3m3-3-3 3 3 3"/>',
-  generation: '<path d="M14.5 7A5.7 5.7 0 1 0 15 11M15 2.5V7h-4.5"/>',
-  check: '<path d="m3.5 9 3.5 3.5L15 5"/>',
-  copy: '<path d="M6.5 6.5h8v8h-8zM11.5 6.5v-3h-8v8h3"/>',
-  delete: '<path d="M3 4.5h12M7 4.5v-2h4v2M5 6v9h8V6M7.5 7v6m3-6v6"/>',
-  summon: '<path d="M10 3.5h5.5v11H10M2 9h10M8 5l4 4-4 4"/>',
-  preview: '<path d="M1.5 9S4.5 4.5 9 4.5 16.5 9 16.5 9 13.5 13.5 9 13.5 1.5 9 1.5 9Z"/><circle cx="9" cy="9" r="2"/>',
-  previous: '<path d="M11.5 4.5 6 9l5.5 4.5z"/>',
-  next: '<path d="M6.5 4.5 12 9l-5.5 4.5z"/>',
-  edit: '<path d="m3 12 9-9 3 3-9 9H3zm7-7 3 3"/>',
-  upload: '<path d="M9 12V2.5m-4 4 4-4 4 4M3.5 10v5.5h11V10"/>'
+  bell: '<path d="M2 11.5 3.5 9.5V6a4.5 4.5 0 0 1 9 0v3.5l1.5 2zM6 14h4"/>',
+  nametag: '<path d="M1.5 2.5h13v11h-13zM3.5 11V9.5h4V11M9.5 6H12m-2.5 3H12"/><circle cx="5.5" cy="6.5" r="1.25"/>',
+  user: '<circle cx="8" cy="4.5" r="2.5"/><path d="M2.5 14v-1a5.5 5.5 0 0 1 11 0v1z"/>',
+  switch: '<path d="M1.5 4.5h13v7h-13z"/><path class="switch-thumb" d="M3 6.5h3v3H3z"/>',
+  minimize: '<path d="M2.5 11.5h11"/>',
+  expand: '<path d="M2.5 2.5h11v11h-11z"/>',
+  close: '<path d="m3.5 3.5 9 9m0-9-9 9"/>',
+  add: '<path d="M8 2.5v11M2.5 8h11"/>',
+  machine: '<path d="M1.5 2.5h13v9h-13zM8 11.5V14m-4 0h8M4 5l2 2-2 2m4 0h4"/>',
+  status: '<path d="M2 4.5h11m-2.5-2.5 2.5 2.5-2.5 2.5M14 11.5H3m2.5-2.5L3 11.5 5.5 14"/>',
+  generation: '<path d="M13 6A5.5 5.5 0 1 0 13 10.5M13 2v4H9"/>',
+  check: '<path d="m3 8 3.5 3.5L13 5"/>',
+  copy: '<path d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"/>',
+  delete: '<path d="M2.5 4h11M6 4V2h4v2M4 6v8h8V6M6.5 6.5v5m3-5v5"/>',
+  summon: '<path d="M9 2.5h5v11H9M2 8h9M7.5 4.5 11 8l-3.5 3.5"/>',
+  preview: '<path d="M1.5 8S4 4 8 4s6.5 4 6.5 4S12 12 8 12 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/>',
+  previous: '<path d="m10 4-4 4 4 4"/>',
+  next: '<path d="m6 4 4 4-4 4"/>',
+  down: '<path d="m4 6 4 4 4-4"/>',
+  edit: '<path d="m2.5 10.5 8-8 3 3-8 8h-3zm6-6 3 3"/>',
+  upload: '<path d="M8 11V2.5m-3.5 3.5L8 2.5l3.5 3.5M2.5 9v4.5h11V9"/>',
+  home: '<path d="M2 2h4v4H2zm8 0h4v4h-4zM2 10h4v4H2zm8 0h4v4h-4z"/>',
+  party: '<path d="M1.5 3h13v10h-13zM4 5.5l2 2-2 2m4 0h4"/>',
+  agents: '<path d="M2.5 14v-2.5l3-2h5l3 2V14zM5 2h6v5H5z"/>',
+  library: '<path d="M2.5 2h4v12h-4zm7 0h4v12h-4zm-7 3h4m3 0h4"/>',
+  guide: '<path d="M2.5 2h11v12h-11zM7 7h1v4m0-6V4.5m-1.5 6.5h3"/>'
 };
-const utilityIcon = name => `<svg class="icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">${utilityIcons[name]}</svg>`;
+const utilityIcon = name => `<svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">${utilityIcons[name]}</svg>`;
 const iconAction = (name, icon, label, attributes = "", classes = "") => action(name, utilityIcon(icon),
   `class="icon-button ${classes}" data-tip="${escape(label)}" aria-label="${escape(label)}" ${attributes}`);
 const actionData = ({ dataset: { tip, icon, ...data } }) => data;
@@ -1969,12 +2051,14 @@ const tabButton = (name, label, selected, value, attributes = "") =>
   action(name, label,
     `class="tab" aria-pressed="${selected}" data-value="${value}" ${attributes}`);
 const generation = item => `<span class="generation">GEN ${item.gen}</span>`;
-const bodyBadgeStatus = body => {
-  const state = bodyIconState(body);
-  return state === "RUNNING" ? "running" : state === "ASK" ? "ask" : body.status;
-};
-const shortStatus = body => (statuses[bodyBadgeStatus(body)] || "").split(" ")[0];
-const statusBadge = (status, label) => `<span class="status-tag" data-status="${status}"><span>${label}</span></span>`;
+const statusBadge = (label, machine = false) => `<span class="status-tag${machine ? " machine-status" : ""}" data-status="${label.toLowerCase()}">
+  ${machine ? sprite("base", undefined, label) : ""}<span>${label}</span></span>`;
+function statusOptions(item) {
+  const state = bodyIconState(item);
+  const selected = state === "STOP" ? "stopped" : state.toLowerCase();
+  return Object.entries(statuses).map(([key, label]) =>
+    `<option value="${key}" ${key === selected ? "selected" : ""}>${label}</option>`).join("");
+}
 const renameButton = kind => iconAction("rename", "edit", "名前を変更", `data-kind="${kind}"`);
 const deleteButton = (kind, label, disabled = false) =>
   iconAction("delete-" + kind, "delete", label + "を削除", `aria-disabled="${disabled}"`);
@@ -1996,26 +2080,26 @@ function sessionSlots(item, machine) {
 }
 
 function sessionHeading(item, machine) {
-  const label = machine ? machineStatuses[item.status] : shortStatus(item);
+  const label = bodyIconState(item);
   return `<div class="detail-heading">
     <div class="detail-name">${sessionName(item, machine, true)}</div>
     <div class="heading-actions">
-      ${statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
+      ${statusBadge(label, machine)}
     </div>
   </div>`;
 }
 
 function rosterEntry(item, team, type, home) {
   const machine = type === "machine";
-  const label = machine ? machineStatuses[item.status] : shortStatus(item);
+  const label = bodyIconState(item);
   const target = `data-team="${escape(team.id)}" data-id="${escape(item.id)}"`;
   const selected = !home && team.selected === item.id;
   return `<li class="roster-row${selected ? " selected" : ""}">
     ${action(machine ? "open-machine" : "open-body", sessionName(item, machine), `class="roster-entry" ${target} ${home ? "" : `aria-pressed="${selected}"`}`)}
     <div class="heading-actions">
       ${home && !machine
-        ? action("open-pty", label, `class="status-tag" data-status="${bodyBadgeStatus(item)}" ${target} aria-label="${escape(item.name)}のCLIを開く（${label}）" title="CLI を開く"`)
-        : statusBadge(machine ? item.status : bodyBadgeStatus(item), label)}
+        ? action("open-pty", label, `class="status-tag" data-status="${label.toLowerCase()}" ${target} aria-label="${escape(item.name)}のCLIを開く（${label}）" title="CLI を開く"`)
+        : statusBadge(label, machine)}
       ${sessionSlots(item, machine)}
     </div>
   </li>`;
@@ -2026,14 +2110,14 @@ function roster(team, type, home = false) {
   const items = machine ? team.machines : team.bodies;
   return `<div class="roster-group">
     <div class="panel-title"><h3>${machine ? "機械（シェル）" : "ボディ（LLM）"}</h3>
-      ${home ? "" : iconAction(machine ? "add-machine" : "summon-picker", machine ? "machine" : "add", machine ? "機械を追加" : "ボディを追加", "", "primary")}
+      ${iconAction(machine ? "add-machine" : "summon-picker", machine ? "machine" : "add", machine ? "機械を追加" : "ボディを追加", `data-team="${escape(team.id)}"`, "primary")}
     </div>
     ${items.length ? `<ul class="menu-list">${items.map(item => rosterEntry(item, team, type, home)).join("")}</ul>` : '<p class="empty small">登録なし</p>'}
   </div>`;
 }
 
 function emptyTeams() {
-  return `<p class="empty">チームがありません。 ${action("add-team", "＋新規作成")}</p>`;
+  return `<p class="empty">チームがありません。 ${action("add-team", utilityIcon("add") + "新規作成", 'class="button-with-icon"')}</p>`;
 }
 
 function homeScreen() {
@@ -2041,7 +2125,7 @@ function homeScreen() {
   return `<div class="page-title"><h1>全チーム</h1><span class="small count">${state.teams.length} チーム</span></div>
     <div class="overview-grid" data-body-rows="${bodyRows}">${state.teams.map(team => `<section class="panel frame overview-card">
       <div class="panel-title"><h2 class="section-label" title="${escape(team.name)}">${escape(team.name)}</h2>
-        ${action("open-team", "チームへ入る ▶", `data-team="${escape(team.id)}" aria-label="${escape(team.name)}のチームへ入る"`)}
+        ${action("open-team", "チームへ入る" + utilityIcon("next"), `class="button-with-icon" data-team="${escape(team.id)}" aria-label="${escape(team.name)}のチームへ入る"`)}
       </div>
       ${roster(team, "body", true)}${roster(team, "machine", true)}
     </section>`).join("") || emptyTeams()}</div>`;
@@ -2061,13 +2145,12 @@ function meters(item) {
 }
 
 const navItems = [
-  ["home", "全チーム", "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"],
-  ["party", "チーム操作", "M3 5h18v14H3zm4 4 3 3-3 3m6 0h4"],
-  ["agents", "エージェント格", "M4 20v-3l4-3h8l4 3v3zM8 4h8v7H8z"],
-  ["library", "ライブラリ", "M4 3h7v18H4zm9 0h7v18h-7zM6 7h3m6 0h3"],
-  ["guide", "GYUMUとは", "M4 3h16v18H4zm7 8h1v6m0-11v2m-2 9h4"]
+  ["home", "全チーム"],
+  ["party", "チーム操作"],
+  ["agents", "エージェント格"],
+  ["library", "ライブラリ"],
+  ["guide", "GYUMUとは"]
 ];
-const lineIcon = (path) => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="${path}"/></svg>`;
 const unreadItems = () => state.teams.flatMap(team => [
   ...team.machines.filter(machine => machine.unread).map(item => ({ team, item, machine: true, unread: item.unread })),
   ...team.bodies.filter(body => oscUnread.get(body.id)).map(item => ({ team, item, machine: false, unread: oscUnread.get(item.id) }))
@@ -2079,8 +2162,8 @@ function renderChrome() {
   motionToggle.setAttribute("aria-checked", motionReduced());
   motionToggle.setAttribute("aria-disabled", motionPreference.matches);
   motionToggle.dataset.tip = motionPreference.matches ? "モーション軽減を切替（OSの設定を使用中）" : "モーション軽減を切替";
-  document.querySelector("#main-tabs").innerHTML = navItems.map(([id, label, icon]) =>
-    action("main-tab", lineIcon(icon) + `<span class="button-label">${label}</span>`,
+  document.querySelector("#main-tabs").innerHTML = navItems.map(([id, label]) =>
+    action("main-tab", utilityIcon(id) + `<span class="button-label">${label}</span>`,
       `data-value="${id}" aria-pressed="${id === state.tab}" ${id === "library" ? 'data-tip="スキル・ツール・機械の登録と管理"' : ""}`)).join("");
   const teamTree = document.querySelector("#team-tree");
   const teamScroll = teamTree.scrollTop;
@@ -2088,19 +2171,13 @@ function renderChrome() {
     action("open-team", `<span class="button-label">${escape(team.name)}</span>`, `data-team="${escape(team.id)}" aria-pressed="${state.tab === "party" && team.id === state.activeTeam}"`)).join("");
   if (state.loaded && !state.teams.length) teamTree.innerHTML = '<p class="empty small">チームがありません。</p>';
   teamTree.scrollTop = teamScroll;
-  const secretaryIcon = state.agents.find(agent => agent.id === state.secretary.persona_id)?.icon
-    ?? (state.secretary.persona_id === secretarySession.id ? "manager" : "base");
-  const trigger = secretary.querySelector("button");
-  if (trigger.dataset.avatar !== secretaryIcon || trigger.querySelector(".sprite").innerHTML !== spriteArt(secretaryIcon)) {
-    trigger.querySelector(".sprite").innerHTML = spriteArt(secretaryIcon);
-    trigger.dataset.avatar = secretaryIcon;
-  }
+  updateSecretaryStatus();
   updateNotifications();
   const summary = ["bodies", "machines"].map((key, index) => {
     const items = state.teams.flatMap(team => team[key]);
-    const running = items.filter(item => item.status === "running").length;
-    const percentage = items.length ? Math.round(100 * running / items.length) : 0;
-    return gauge(index === 0 ? "稼働ボディ" : "稼働機械", percentage, `${running}/${items.length}`);
+    const working = items.filter(item => bodyIconState(item) === "WORKING").length;
+    const percentage = items.length ? Math.round(100 * working / items.length) : 0;
+    return gauge(index === 0 ? "稼働ボディ" : "稼働機械", percentage, `${working}/${items.length}`);
   });
   const container = document.querySelector("#summary");
   container.innerHTML = summary.join("");
@@ -2214,8 +2291,8 @@ function usageConditionDetail(item) {
 }
 
 function equipmentToggle(agent, kind, item) {
-  return action("toggle-equipment", '<span class="equipment-check" aria-hidden="true"></span>',
-    `class="equipment-toggle" role="checkbox" aria-checked="${agent?.[kind].includes(item.id) ?? false}" aria-label="${escape(item.name)}の装備" data-tip="装備を切替" ${libraryTarget(kind, item)} ${agent ? "" : "disabled"}`);
+  return action("toggle-equipment", `<span class="equipment-check">${utilityIcon("check")}</span>`,
+    `class="icon-button equipment-toggle" role="checkbox" aria-checked="${agent?.[kind].includes(item.id) ?? false}" aria-label="${escape(item.name)}の装備" data-tip="装備を切替" ${libraryTarget(kind, item)} ${agent ? "" : "disabled"}`);
 }
 
 function openEquipmentDetail(kind, id) {
@@ -2320,7 +2397,7 @@ function agentsScreen() {
             `<option ${provider === agent.provider ? "selected" : ""}>${escape(provider)}</option>`).join("")}</select></label>
           <div class="field"><label for="model">モデル</label><div class="model-combo">
             <input id="model" autocomplete="off" value="${escape(modelDrafts.get(agent.id) ?? agent.model)}" maxlength="80" placeholder="既定モデル" role="combobox" aria-expanded="false" aria-controls="model-menu">
-            <button type="button" class="model-combo-toggle" data-action="toggle-model-menu" aria-label="モデル候補を表示" tabindex="-1"><svg class="icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M5 7l4 4 4-4"/></svg></button>
+            ${action("toggle-model-menu", utilityIcon("down"), 'class="icon-button model-combo-toggle" aria-label="モデル候補を表示" tabindex="-1"')}
             <div class="model-menu" id="model-menu" role="listbox" hidden>
               <button type="button" data-action="pick-model" data-value="" aria-selected="${!(modelDrafts.get(agent.id) ?? agent.model)}">既定モデル</button>
               ${(providers[agent.provider] ?? []).map(model => `<button type="button" data-action="pick-model" data-value="${escape(model)}" aria-selected="${(modelDrafts.get(agent.id) ?? agent.model) === model}">${escape(model)}</button>`).join("")}
@@ -2348,7 +2425,7 @@ function connectionStatus(team, body, machine) {
   return `<footer class="statusbar" aria-label="接続状態">
     <span data-ws-status>WS: ${wsStatus}</span>
     ${team ? `<span>${escape(team.name)}</span>` : ""}
-    ${body ? `<span>TTJ ${shortStatus(body)}</span>` : machine ? `<span>プロセス ${machineStatuses[machine.status]}</span>` : ""}
+    ${body ? `<span>TTJ ${bodyIconState(body)}</span>` : machine ? `<span>プロセス ${bodyIconState(machine)}</span>` : ""}
     ${body || machine ? `<span data-pty-status>${ptyStatus(body || machine)}</span>` : ""}
     ${(machine ? machineAccess(machine) === "operate" : body && bodyView === "pty") ? terminalHint : ""}
   </footer>`;
@@ -2719,11 +2796,10 @@ function oscSummary(count) {
   return `OSC 7501 / 7577 バイパス受信ログ（${count}件）`;
 }
 
-function terminalPanel(session, machine = false, writable = true) {
+function terminalPanel(session, writable = true) {
   const readOnly = writable && isAttached(session) ? "" : "readonly";
-  const stopped = machine ? session.status === "stopped" : !bodySessionRunning(session);
   const { osc } = terminalBuffer(session.id);
-  return `${stopped ? '<p class="connection-bar disconnected">セッション停止中</p>' : ""}
+  return `<p class="connection-bar disconnected" ${bodyIconState(session) === "STOP" ? "" : "hidden"}>セッション停止中</p>
     <div class="terminal" role="region" aria-label="端末" data-target="${escape(session.id)}" data-writable="${writable}" data-scroll-end>
       <div class="terminal-content">
         <span class="terminal-metric" aria-hidden="true"></span>
@@ -2736,7 +2812,7 @@ function terminalPanel(session, machine = false, writable = true) {
       </div>
     </div>
     <details class="osc-strip">
-      <summary>${oscSummary(osc.length)}</summary>
+      <summary>${utilityIcon("next")}${oscSummary(osc.length)}</summary>
       <pre role="log" tabindex="0">${escape(osc.join("\n") || "制御イベントはまだありません。")}</pre>
     </details>`;
 }
@@ -2762,7 +2838,7 @@ function machinePanel(machine) {
     ${oscSettingsDetail(machine.oscRule, machineActor === "operator")}
     ${role === "none" ? '<p class="connection-bar disconnected">このボディにはシェルのアクセス権限がありません。</p>' : `
     <div class="command-line">実行中コマンド <code>${escape(machine.runningCommand || "—")}</code></div>
-    ${terminalPanel(machine, true, role === "operate")}`}
+    ${terminalPanel(machine, role === "operate")}`}
     ${machineActor === "operator" ? `<section class="permissions"><h3>エージェント権限マトリクス</h3>
       ${agents.slice(permissionPage * 4, permissionPage * 4 + 4).map(agent => {
         const names = bodies.filter(body => body.agentId === agent.id).map(body => body.name);
@@ -2789,18 +2865,24 @@ function machineAccess(machine) {
 function renderSecretary() {
   const previousTerminal = secretaryPanel.querySelector(".terminal");
   const terminalFocused = previousTerminal?.contains(document.activeElement);
+  const settingsOpen = secretaryPanel.open && secretaryPanel.querySelector(".secretary-settings")?.open;
   const personas = state.agents.map(agent =>
     `<option value="${escape(agent.id)}" ${agent.id === state.secretary.persona_id ? "selected" : ""}>${escape(agent.name)}（${escape(agent.id)}）</option>`).join("");
   const currentMissing = !state.agents.some(agent => agent.id === state.secretary.persona_id);
   secretaryPanel.innerHTML = `<div class="window-content secretary-content">
-    <div class="panel-title"><h2 id="secretary-title">秘書LLM</h2>${iconAction("secretary-close", "close", "閉じる")}</div>
-    <form class="secretary-settings" id="secretary-persona-form">
-      <label class="field">担当エージェント格
-        <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
-      </label>
-      ${workdirField(state.secretary.workdir, state.secretary.effective_workdir)}
-      <button type="submit">保存</button>
-    </form>
+    <div class="panel-title"><h2 id="secretary-title">秘書LLM</h2><div class="heading-actions">
+      ${statusBadge(bodyIconState(secretarySession))}${iconAction("secretary-close", "close", "閉じる")}
+    </div></div>
+    <details class="secretary-settings"${settingsOpen ? " open" : ""}>
+      <summary>${utilityIcon("next")}<span>秘書設定</span><span class="secretary-settings-preview small"></span></summary>
+      <form id="secretary-persona-form">
+        <label class="field">担当エージェント格
+          <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
+        </label>
+        ${workdirField(state.secretary.workdir, state.secretary.effective_workdir)}
+        <button type="submit" class="primary">設定を保存</button>
+      </form>
+    </details>
     <div class="tabs" role="group" aria-label="秘書との対話">
       ${tabButton("secretary-view", "チャット", secretaryView === "chat", "chat")}
       ${tabButton("secretary-view", "CLI", secretaryView === "pty", "pty")}
@@ -2819,9 +2901,35 @@ function renderSecretary() {
       ${chatComposer("secretary", "質問・介入依頼", secretaryDraft)}`}
     <p class="secretary-feedback small" role="status"></p>
   </div>`;
+  updateSecretaryStatus();
   mountTerminal(secretaryPanel, previousTerminal);
   resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
   if (terminalFocused) secretaryPanel.querySelector(".terminal-ime")?.focus({ preventScroll: true });
+}
+
+function updateSecretaryStatus() {
+  const label = bodyIconState(secretarySession);
+  const persona = state.agents.find(agent => agent.id === state.secretary.persona_id);
+  const icon = persona ? personaIcons(persona.id)?.[label] ?? baseIcon(persona)
+    : state.secretary.persona_id === secretarySession.id ? "manager" : "base";
+  const trigger = secretary.querySelector("button");
+  const art = spriteArt(icon, undefined, label);
+  const spriteElement = trigger.querySelector(".sprite");
+  if (spriteElement.innerHTML !== art) spriteElement.innerHTML = art;
+  trigger.setAttribute("aria-label", "秘書LLM (" + label + ")");
+  const preview = secretaryPanel.querySelector(".secretary-settings-preview");
+  if (preview) {
+    const workdir = state.secretary.effective_workdir || state.secretary.workdir || "既定の作業フォルダ";
+    const text = `${persona?.name ?? state.secretary.persona_id} ・ ${workdir}`;
+    if (preview.textContent !== text) preview.textContent = preview.title = text;
+  }
+  const badge = secretaryPanel.querySelector(".status-tag");
+  if (badge) {
+    badge.dataset.status = label.toLowerCase();
+    badge.firstElementChild.textContent = label;
+  }
+  const stopped = secretaryPanel.querySelector(".secretary-cli .disconnected");
+  if (stopped) stopped.hidden = label !== "STOP";
 }
 
 function focusSecretary() {
@@ -3050,7 +3158,7 @@ function lightStroke(svg, tag, style, attributes) {
 function travelLight(target, event, duration = 200) {
   if (!target?.isConnected || motionReduced()) return;
   activePulses.get(target)?.remove();
-  const { svg, bounds, width, height } = lightLayer(target, "travel-light");
+  const { svg, bounds, width, height } = lightLayer(target, "travel-light lumen-pulse");
   let start = 0;
   if (event?.detail && bounds.width && bounds.height) {
     const x = Math.min(width, Math.max(0, event.clientX - bounds.left));
@@ -3119,7 +3227,7 @@ function closeModal(after) {
   });
 }
 
-function openModal(title, content, submitLabel, onSubmit, danger = false) {
+function openModal(title, content, submitLabel, onSubmit, danger = false, submitIcon = "") {
   dismissTooltip(true);
   modal.classList.toggle("danger", danger);
   modal.querySelector(".notice")?.remove();
@@ -3127,6 +3235,8 @@ function openModal(title, content, submitLabel, onSubmit, danger = false) {
   modalContent.innerHTML = content;
   modalFooter.hidden = !submitLabel;
   modalSubmit.textContent = submitLabel || "";
+  modalSubmit.classList.toggle("button-with-icon", Boolean(submitIcon));
+  if (submitIcon) modalSubmit.insertAdjacentHTML("beforeend", utilityIcon(submitIcon));
   modalHandler = onSubmit;
   const initial = danger ? modalForm.querySelector('[data-action="close-modal"]')
     : modalContent.querySelector('input:not([hidden]), select, button, [tabindex="0"]') || (submitLabel ? modalSubmit : null);
@@ -3328,7 +3438,7 @@ function rememberSelection(team, id) {
 }
 
 function summon(agent, teamId = state.activeTeam) {
-  return write(teamPath(teamId) + "/bodies", "POST", { persona_id: agent.id, status: "running" },
+  return write(teamPath(teamId) + "/bodies", "POST", { persona_id: agent.id, status: "working" },
     body => rememberSelection(teamId, body.id), agent.name + "を呼び出しました。");
 }
 
@@ -3399,7 +3509,8 @@ async function askSecretary(message, fromInput = false) {
   try {
     const result = await request("/api/secretary/chat", "POST", { message });
     if (!result.delivered) throw new Error("PTY に配送できませんでした。CLI タブで起動状態を確認してください。");
-    state.secretary = result;
+    applySecretary(result);
+    updateSecretaryStatus();
     if (fromInput && secretaryDraft === draft) {
       secretaryDraft = "";
       const input = secretaryPanel.querySelector("#secretary-input");
@@ -3562,12 +3673,17 @@ const handlers = {
     refreshTooltip();
   },
   "notifications": () => {
+    const notification = (id, label, attributes) => {
+      const detail = oscDetails.get(id);
+      return `<div class="notification-item">${action("notification-item", escape(label), attributes)}
+        ${detail ? `<p class="small muted">${escape(detail)}</p>` : ""}</div>`;
+    };
     const unread = unreadItems().map(({ team, item, machine, unread }) =>
-      action("notification-item", escape(`${team.name} / ${item.name}（未読 ${unread} 件）`),
+      notification(item.id, `${team.name} / ${item.name}（未読 ${unread} 件）`,
         `data-team="${escape(team.id)}" data-id="${escape(item.id)}" data-machine="${machine}"`)
     );
     const secretaryUnread = oscUnread.get(secretarySession.id);
-    if (secretaryUnread) unread.push(action("notification-item", `秘書LLM（未読 ${secretaryUnread} 件）`, 'data-id="secretary"'));
+    if (secretaryUnread) unread.push(notification(secretarySession.id, `秘書LLM（未読 ${secretaryUnread} 件）`, 'data-id="secretary"'));
     openModal("OSC 7501 通知", `<div class="dialog-fields">${unread.join("") || '<p class="muted">未読の通知はありません。</p>'}</div>`);
   },
   "notification-item": async ({ team, id, machine }, button) => {
@@ -3609,7 +3725,8 @@ const handlers = {
     try {
       const result = await request("/api/secretary");
       if (secretaryPanel.open && !secretaryBusy && result.chat.length >= state.secretary.chat.length) {
-        state.secretary = result;
+        applySecretary(result);
+        updateSecretaryStatus();
         updateSecretaryChat();
       }
     } catch (error) {
@@ -3637,7 +3754,7 @@ const handlers = {
     focusSecretary();
     resizePTY();
   },
-  "add-machine": () => openModal("機械を追加", `<div class="dialog-fields">
+  "add-machine": ({ team: teamId }) => openModal("機械を追加", `<div class="dialog-fields">
     <label class="field">機械テンプレート<select id="machine-template" name="machineTemplate">
       <option value="">手動入力</option>${state.library.machines.map(item =>
         `<option value="${escape(item.id)}">${escape(item.name)}</option>`).join("")}
@@ -3645,7 +3762,8 @@ const handlers = {
     ${textField("機械名", "machineName", "", 32)}
     <label class="field">起動コマンド（任意）<input name="startCommand" maxlength="500" placeholder="npm run dev"></label>
     ${oscSettingsFields()}</div>`, "追加", form => {
-    const team = activeTeam();
+    const team = state.teams.find(item => item.id === (teamId ?? state.activeTeam));
+    if (!team) return false;
     const name = formText(form, "machineName");
     if (!name) return false;
     if (team.machines.some(machine => machine.name === name)) {
@@ -3655,7 +3773,7 @@ const handlers = {
     }
     const start = form.elements.startCommand.value.trim();
     const rule = formOscRule(form);
-    return write(teamPath(team.id) + "/machines", "POST", { name, command: start, status: start ? "running" : "waiting" },
+    return write(teamPath(team.id) + "/machines", "POST", { name, command: start, status: start ? "working" : "idle" },
       machine => {
         rememberSelection(team.id, machine.id);
         try {
@@ -3687,8 +3805,7 @@ const handlers = {
     const machine = activeMachine();
     const path = itemPath(state.activeTeam, "machines", machine.id);
     openModal("機械の状態を切替", `<label class="field">${escape(machine.name)}<select name="machineStatus">
-      ${Object.entries(machineStatuses).map(([key, label]) =>
-        `<option value="${escape(key)}" ${key === machine.status ? "selected" : ""}>${label}</option>`).join("")}
+      ${statusOptions(machine)}
       </select></label>`, "切替", form => write(path, "PUT", { status: form.elements.machineStatus.value }));
   },
   "machine-read": () => markRead(activeMachine().id),
@@ -3851,7 +3968,7 @@ const handlers = {
         return summon(agent, form.elements.teamId.value);
       });
   },
-  "summon-picker": () => {
+  "summon-picker": ({ team }) => {
     if (!state.agents.length) {
       openModal("よびだす", "<p>エージェント格のボックスで＋ボタンを選び、呼び出す格を作ってください。</p>");
       return;
@@ -3859,7 +3976,7 @@ const handlers = {
     openModal("ボディを追加",
       `<label class="field">エージェント格<select name="agentId">${state.agents.map(agent =>
         `<option value="${escape(agent.id)}">${escape(agent.name)} / GEN ${agent.gen}</option>`).join("")}</select></label>`,
-      "追加 ▶", form => summon(state.agents.find(agent => agent.id === form.elements.agentId.value)));
+      "追加", form => summon(state.agents.find(agent => agent.id === form.elements.agentId.value), team), false, "next");
   },
   "slot-tab": ({ value }) => {
     slotIndex = Number(value);
@@ -3996,7 +4113,7 @@ const handlers = {
     const path = itemPath(state.activeTeam, "bodies", id);
     openModal("状態の手動介入", `<p class="small muted">通常はボディ・GYUMU・TTJが自動更新します。人間の手動操作は一時保留（セッション停止）・再開・中止などに使います。</p>
       <label class="field">${escape(body.name)}<select name="bodyStatus">
-      ${Object.entries(statuses).map(([key, label]) => `<option value="${escape(key)}" ${key === body.status ? "selected" : ""}>${label}</option>`).join("")}
+      ${statusOptions(body)}
       </select></label>`, "反映", form => write(path, "PUT", { status: form.elements.bodyStatus.value }));
   },
   "body-generation": ({ id }) => nextGeneration(state.activeTeam, activeTeam().bodies.find(body => body.id === id)),
@@ -4412,7 +4529,7 @@ secretaryPanel.addEventListener("submit", async event => {
     secretaryBusy = true;
     try {
       const result = await request("/api/secretary", "PUT", edit);
-      state.secretary = result;
+      applySecretary(result);
       renderSecretary();
       renderChrome();
       syncPTY();

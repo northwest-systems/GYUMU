@@ -273,6 +273,15 @@ mod tests {
     }
 
     #[test]
+    fn extracts_osc7501_capability_queries() {
+        for query in [b"\x1b]7501;?\x07".as_slice(), b"\x1b]7501;?\x1b\\"] {
+            let mut extractor = OscBypassExtractor::new();
+            assert!(extractor.feed(&query[..query.len() - 1]).is_empty());
+            assert_eq!(extractor.feed(&query[query.len() - 1..]), [query]);
+        }
+    }
+
+    #[test]
     fn wraps_tmux_dcs_passthrough_correctly() {
         let raw = b"\x1b]7577;state=idle\x1b\\";
         let wrapped = wrap_tmux_passthrough(raw);

@@ -189,7 +189,7 @@ fn workspace_library_equipment_composes_saved_persona_documents() {
     assert_eq!(
         root["secretary"],
         json!({
-            "persona_id": "secretary", "notes": [], "chat": [],
+            "persona_id": "secretary", "status": "idle", "notes": [], "chat": [],
             "workdir": null, "effective_workdir": server.project,
         })
     );
@@ -836,6 +836,168 @@ fn workdir_validation_and_changes_apply_to_all_workspace_ptys() {
 }
 
 #[test]
+fn osc7501_query_returns_capabilities_to_the_child_without_notifying_clients() {
+    let server = Server::start();
+    let expected =
+        b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x07";
+    #[cfg(unix)]
+    let command = format!(
+        "PATH=/usr/bin:/bin:$PATH; stty raw -echo && printf '\\033]7501;?\\007' && dd bs=1 count={} of=capabilities.bin 2>/dev/null && printf 'capabilities received\\r\\n'",
+        expected.len()
+    );
+    #[cfg(windows)]
+    let command = {
+        fs::write(
+            server.project.join("query.ps1"),
+            format!(
+                r#"
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class PtyInputMode {{
+    [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int handle);
+    [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr handle, uint mode);
+}}
+'@
+if (-not [PtyInputMode]::SetConsoleMode([PtyInputMode]::GetStdHandle(-10), 0x200)) {{ exit 1 }}
+if (-not [PtyInputMode]::SetConsoleMode([PtyInputMode]::GetStdHandle(-11), 5)) {{ exit 1 }}
+[Console]::Write([string][char]27 + ']7501;?' + [char]7)
+$inputStream = [Console]::OpenStandardInput()
+$bytes = New-Object byte[] {length}
+for ($offset = 0; $offset -lt $bytes.Length; $offset += $count) {{
+    $count = $inputStream.Read($bytes, $offset, $bytes.Length - $offset)
+    if ($count -eq 0) {{ exit 1 }}
+}}
+[IO.File]::WriteAllBytes((Join-Path (Get-Location) 'capabilities.bin'), $bytes)
+[Console]::WriteLine('capabilities received')
+"#,
+                length = expected.len(),
+            ),
+        )
+        .unwrap();
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File query.ps1".to_owned()
+    };
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({"name": "Protocol query"})),
+    );
+    let machine = server.ok(
+        "POST",
+        &format!("/api/teams/{}/machines", team["id"].as_str().unwrap()),
+        Some(json!({"name": "Capability probe", "status": "working", "command": command})),
+    );
+    let mut ws = websocket_client(&server);
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.attach", "target": machine["id"]}),
+    );
+    let mut output = String::new();
+    while !output.contains("capabilities received") {
+        let frame = ws
+            .read()
+            .unwrap_or_else(|error| panic!("{error}: {output}"));
+        let event: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_ne!(event["type"], "osc", "{event}");
+        assert_ne!(event["type"], "chat.reply", "{event}");
+        assert_ne!(event["type"], "pty.error", "{event}");
+        assert_ne!(event["type"], "pty.exit", "{output}");
+        if event["type"] == "pty.out" {
+            output.push_str(event["data"].as_str().unwrap());
+        }
+    }
+    assert_eq!(
+        fs::read(server.project.join("capabilities.bin")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        server.ok("GET", "/api/workspace", None)["notification_details"],
+        json!([])
+    );
+}
+
+#[test]
+fn osc7501_updates_workspace_body_status_and_notifies_observers() {
+    let server = Server::start();
+    let team = server.ok(
+        "POST",
+        "/api/teams",
+        Some(json!({"name": "Protocol states"})),
+    );
+    let team_path = format!("/api/teams/{}", team["id"].as_str().unwrap());
+    let body = server.mock_body(&team_path);
+    let target = body["id"].as_str().unwrap();
+    let mut attached = websocket_client(&server);
+    let mut observer = websocket_client(&server);
+    ws_send(
+        &mut attached,
+        json!({"type": "pty.attach", "target": target}),
+    );
+    while ws_read(&mut attached)["type"] != "pty.attached" {}
+
+    let workspace = || server.ok("GET", "/api/workspace", None);
+    for (payload, status, detail) in [
+        ("state=working:app=codex", "working", None),
+        (
+            "state=blocked:kind=question:msg=T2s/",
+            "ask",
+            Some("question: Ok?"),
+        ),
+        ("state=idle:app=codex", "idle", None),
+        ("state=error:app=codex", "stopped", Some("state=error")),
+        ("state=done:app=codex", "idle", None),
+    ] {
+        ws_send(
+            &mut attached,
+            json!({
+                "type": "pty.input", "data": format!("osc7501 {payload}{}", pty_enter())
+            }),
+        );
+        assert_eq!(
+            ws_read(&mut observer),
+            json!({
+                "type": "status.changed", "target": target, "status": status, "source": "osc7501"
+            })
+        );
+        let osc = ws_read(&mut observer);
+        assert_eq!(osc["type"], "osc");
+        assert_eq!(osc["protocol"], "osc7501");
+        assert_eq!(osc["payload"], payload);
+        assert_eq!(osc["detail"], json!(detail));
+        let view = workspace();
+        assert_eq!(view["teams"][0]["bodies"][0]["status"], status);
+        if let Some(detail) = detail {
+            assert_eq!(
+                view["notification_details"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()["detail"],
+                detail
+            );
+        }
+        if status == "stopped" {
+            server.ok("PUT", &team_path, Some(json!({"name": "Recovering"})));
+            assert_eq!(ws_read(&mut observer)["type"], "state.changed");
+        }
+    }
+
+    ws_send(
+        &mut attached,
+        json!({
+            "type": "pty.input", "data": format!("crash{}", pty_enter())
+        }),
+    );
+    assert_eq!(
+        ws_read(&mut observer),
+        json!({
+            "type": "status.changed", "target": target, "status": "stopped", "source": "exit"
+        })
+    );
+    assert_eq!(workspace()["teams"][0]["bodies"][0]["status"], "stopped");
+}
+
+#[test]
 fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
     let server = Server::start();
     let team = server.ok("POST", "/api/teams", Some(json!({"name": "Chat"})));
@@ -956,6 +1118,10 @@ fn workspace_chat_sends_to_pty_and_only_osc7577_creates_assistant_replies() {
         }
     }
     assert_eq!(
+        server.ok("GET", "/api/workspace", None)["teams"][0]["bodies"][0]["status"],
+        "stopped"
+    );
+    assert_eq!(
         server.ok("POST", &chat_path, Some(json!({"message": "unsent"}))),
         json!({"delivered": false}),
     );
@@ -1033,6 +1199,22 @@ fn secretary_chat_starts_the_provider_and_switches_persona() {
     assert_eq!(
         server.ok("GET", "/api/secretary", None)["chat"],
         response["chat"]
+    );
+    ws_send(
+        &mut ws,
+        json!({"type": "pty.input", "data": format!("osc7501 state=working:app=codex{}", pty_enter())}),
+    );
+    loop {
+        let event = ws_read(&mut ws);
+        if event["type"] == "status.changed" {
+            assert_eq!(event["target"], "secretary");
+            assert_eq!(event["status"], "working");
+            break;
+        }
+    }
+    assert_eq!(
+        server.ok("GET", "/api/secretary", None)["status"],
+        "working"
     );
 
     let response = server.ok(

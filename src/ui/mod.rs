@@ -264,7 +264,7 @@ impl Response {
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
              Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n\
-             Content-Security-Policy: default-src 'none'; script-src {inline}; style-src {inline} 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://{}; base-uri 'none'; frame-ancestors 'none'; form-action {form}\r\n{}\r\n",
+             Content-Security-Policy: default-src 'none'; script-src {inline}; style-src {inline}; img-src 'self' data: blob:; connect-src 'self' ws://{}; base-uri 'none'; frame-ancestors 'none'; form-action {form}\r\n{}\r\n",
             self.status,
             self.content_type,
             self.body.len(),
@@ -544,6 +544,8 @@ fn handle(
                 pty_hub.ensure_running(&settings, crate::profile::SECRETARY_ID, &mut retired);
             if let Err(error) = &started {
                 tracing::warn!("Could not restart secretary PTY: {error}");
+            } else {
+                value["status"] = json!(settings::SessionStatus::Idle);
             }
             value["started"] = json!(started.is_ok());
         }
