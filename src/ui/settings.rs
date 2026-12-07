@@ -27,8 +27,8 @@ use crate::runtime::GyumuRuntime;
 use crate::store::contains_lease_token;
 
 pub(super) struct Settings {
-    project: PathBuf,
-    data: PathBuf,
+    pub(super) project: PathBuf,
+    pub(super) data: PathBuf,
 }
 
 impl Settings {
@@ -71,6 +71,15 @@ impl Settings {
                         .ok_or_else(not_found);
                 }
                 _ => {}
+            }
+        }
+        if method == "POST"
+            && (path.ends_with("/stop") || path.ends_with("/rebirth"))
+            && (path.starts_with("/api/bodies/") || path.starts_with("/api/machines/"))
+        {
+            match self.workspace_route(method, path, body.clone()) {
+                Err(GyumuError::NotFound(_)) if path.starts_with("/api/bodies/") => {}
+                result => return result,
             }
         }
         match (method, path) {

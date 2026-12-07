@@ -8,6 +8,7 @@ use crate::context::{PersonaEquipment, compose_persona_markdown};
 use crate::core::ids::IndividualId;
 use crate::profile::SECRETARY_ID;
 use crate::ui::pty_hub::{PtyCommand, PtyLaunchSpec, PtyTargetPlan, strip_windows_verbatim};
+use crate::ui::shells::validate_shell;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Workspace {
@@ -29,6 +30,8 @@ struct Notification {
 
 #[derive(Serialize, Deserialize)]
 struct Team {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
     id: String,
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,6 +44,8 @@ struct Team {
 
 #[derive(Serialize, Deserialize)]
 struct Body {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
     id: String,
     persona_id: ProfileId,
     name: String,
@@ -93,6 +98,8 @@ struct Machine {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MachineEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
     name: Option<String>,
     status: Option<SessionStatus>,
     permissions: Option<BTreeMap<String, Permission>>,
@@ -228,6 +235,8 @@ struct LibraryEdit {
 
 #[derive(Serialize, Deserialize)]
 struct Secretary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<String>,
     #[serde(default = "default_secretary_persona")]
     pub persona_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,6 +294,8 @@ impl ChatRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TeamEdit {
+    #[serde(default)]
+    shell: Option<String>,
     name: Option<String>,
     workdir: Option<String>,
 }
@@ -292,6 +303,8 @@ struct TeamEdit {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewBody {
+    #[serde(default)]
+    shell: Option<String>,
     #[serde(alias = "agent_id")]
     persona_id: String,
     status: Option<SessionStatus>,
@@ -304,6 +317,8 @@ struct NewBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BodyEdit {
+    #[serde(default)]
+    shell: Option<String>,
     name: Option<String>,
     status: Option<SessionStatus>,
     #[serde(rename = "subagentRunning")]
@@ -322,6 +337,8 @@ struct BriefingSelection {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretaryEdit {
+    #[serde(default)]
+    shell: Option<String>,
     persona_id: Option<String>,
     workdir: Option<String>,
 }
@@ -573,11 +590,12 @@ impl Settings {
                 1,
                 self.resolve_workdir(workspace.secretary.workdir.as_deref())?,
                 BTreeMap::new(),
+                workspace.secretary.shell.clone(),
             );
         }
         for team in &workspace.teams {
             if let Some(body) = team.bodies.iter().find(|item| item.id == target) {
-                return if body.status.stopped() {
+                return if body.status.stopped() && !body.status_from_osc {
                     Ok(PtyTargetPlan::Stopped)
                 } else {
                     let mut env = BTreeMap::new();
@@ -590,6 +608,7 @@ impl Settings {
                         body.generation,
                         self.resolve_workdir(team.workdir.as_deref())?,
                         env,
+                        body.shell.clone().or_else(|| team.shell.clone()),
                     )
                 };
             }
@@ -599,6 +618,7 @@ impl Settings {
                     .status
                     .unwrap_or(SessionStatus::Stopped)
                     .stopped()
+                    && !machine.status_from_osc
                 {
                     Ok(PtyTargetPlan::Stopped)
                 } else {
@@ -608,6 +628,7 @@ impl Settings {
                     Ok(PtyTargetPlan::Active(PtyLaunchSpec {
                         workdir: self.resolve_workdir(team.workdir.as_deref())?,
                         command: PtyCommand::Shell(machine.fields.command.clone()),
+                        shell: machine.fields.shell.clone().or_else(|| team.shell.clone()),
                         env,
                     }))
                 };
@@ -679,12 +700,42 @@ impl Settings {
                     "notification_details": workspace.notifications,
                 })
             }
+            ("POST", _)
+                if path.starts_with("/api/bodies/") || path.starts_with("/api/machines/") =>
+            {
+                let parts: Vec<_> = path.split('/').collect();
+                match parts.as_slice() {
+                    ["", "api", kind, id, action @ ("stop" | "rebirth")] => {
+                        let team = workspace
+                            .teams
+                            .iter_mut()
+                            .find(|team| match *kind {
+                                "bodies" => team.bodies.iter().any(|body| body.id == *id),
+                                _ => team.machines.iter().any(|machine| machine.id == *id),
+                            })
+                            .ok_or_else(not_found)?;
+                        let changed = match (*kind, *action) {
+                            ("bodies", "rebirth") => {
+                                team.change("POST", &["bodies", id, "generation"], body)?
+                            }
+                            (_, "stop") => {
+                                team.change("PUT", &[kind, id], json!({"status": "stopped"}))?
+                            }
+                            _ => return Err(not_found()),
+                        };
+                        self.save_workspace(&workspace)?;
+                        changed
+                    }
+                    _ => return Err(not_found()),
+                }
+            }
             ("GET", "/api/secretary") => workspace.secretary_view(self),
             ("PUT", "/api/secretary") => {
                 check_editable(&body)?;
                 let has_workdir = body.get("workdir").is_some();
+                let has_shell = body.get("shell").is_some();
                 let edit: SecretaryEdit = serde_json::from_value(body)?;
-                if edit.persona_id.is_none() && !has_workdir {
+                if edit.persona_id.is_none() && !has_workdir && !has_shell {
                     return Err(invalid());
                 }
                 let mut persona_changed = false;
@@ -700,11 +751,14 @@ impl Settings {
                     workdir_changed = workdir != workspace.secretary.workdir;
                     workspace.secretary.workdir = workdir;
                 }
-                if persona_changed || workdir_changed {
+                let shell_changed =
+                    update_shell(&mut workspace.secretary.shell, has_shell, edit.shell)?;
+                if persona_changed || workdir_changed || shell_changed {
                     workspace.secretary.status = SessionStatus::Stopped;
                     self.save_workspace(&workspace)?;
                 }
                 let mut view = workspace.secretary_view(self);
+                view["shell_changed"] = json!(shell_changed);
                 view["persona_changed"] = json!(persona_changed);
                 view["workdir_changed"] = json!(workdir_changed);
                 view
@@ -854,6 +908,7 @@ impl Workspace {
                         id: new_id("team"),
                         name,
                         workdir: workdir.clone(),
+                        shell: validate_shell(edit.shell)?,
                         bodies: vec![],
                         machines: vec![],
                         artifacts: vec![],
@@ -866,8 +921,9 @@ impl Workspace {
             ("PUT", ["teams", id]) => {
                 let index = position(&self.teams, id, |team| &team.id)?;
                 let has_workdir = body.get("workdir").is_some();
+                let has_shell = body.get("shell").is_some();
                 let edit: TeamEdit = serde_json::from_value(body)?;
-                if edit.name.is_none() && !has_workdir {
+                if edit.name.is_none() && !has_workdir && !has_shell {
                     return Err(invalid());
                 }
                 if let Some(name) = edit.name {
@@ -882,7 +938,9 @@ impl Workspace {
                     workdir_changed = workdir != team.workdir;
                     team.workdir = workdir;
                 }
+                let shell_changed = update_shell(&mut team.shell, has_shell, edit.shell)?;
                 let mut view = json!(team);
+                view["shell_changed"] = json!(shell_changed);
                 settings.workdir_view(&mut view, team.workdir.as_deref());
                 view["workdir_changed"] = json!(workdir_changed);
                 Ok(view)
@@ -915,6 +973,7 @@ impl Workspace {
                     Body {
                         id: new_id("body"),
                         persona_id,
+                        shell: validate_shell(request.shell)?,
                         name,
                         status: request.status.unwrap_or(SessionStatus::Idle),
                         status_from_osc: false,
@@ -961,6 +1020,9 @@ impl Workspace {
             "notes": self.secretary.notes,
             "chat": self.secretary.chat,
         });
+        if let Some(shell) = &self.secretary.shell {
+            view["shell"] = json!(shell);
+        }
         settings.workdir_view(&mut view, self.secretary.workdir.as_deref());
         view
     }
@@ -1044,7 +1106,9 @@ impl Team {
         match (method, path) {
             ("PUT", ["bodies", id]) => {
                 let target = find_mut(&mut self.bodies, id, |body| &body.id)?;
+                let has_shell = body.get("shell").is_some();
                 let edit: BodyEdit = serde_json::from_value(body)?;
+                let shell_changed = update_shell(&mut target.shell, has_shell, edit.shell)?;
                 if let Some(name) = edit.name {
                     target.name = nonempty(name)?;
                 }
@@ -1062,7 +1126,9 @@ impl Team {
                 if let Some(running) = edit.inline_shell_running {
                     target.inline_shell_running = running;
                 }
-                Ok(json!(target))
+                let mut view = json!(target);
+                view["shell_changed"] = json!(shell_changed);
+                Ok(view)
             }
             ("POST", ["bodies", id, "generation"]) => {
                 if !body.is_null() && !body.as_object().is_some_and(|fields| fields.is_empty()) {
@@ -1081,6 +1147,7 @@ impl Team {
             }
             ("POST", ["machines"]) => {
                 let mut fields: MachineEdit = serde_json::from_value(body)?;
+                fields.shell = validate_shell(fields.shell)?;
                 fields.name = Some(nonempty(fields.name.take().ok_or_else(invalid)?)?);
                 fields.status.get_or_insert(SessionStatus::Stopped);
                 fields.permissions.get_or_insert_with(BTreeMap::new);
@@ -1096,7 +1163,9 @@ impl Team {
             }
             ("PUT", ["machines", id]) => {
                 let target = find_mut(&mut self.machines, id, |machine| &machine.id)?;
+                let has_shell = body.get("shell").is_some();
                 let edit: MachineEdit = serde_json::from_value(body)?;
+                let shell_changed = update_shell(&mut target.fields.shell, has_shell, edit.shell)?;
                 target.fields.name = edit
                     .name
                     .map(nonempty)
@@ -1109,7 +1178,9 @@ impl Team {
                 target.fields.permissions = edit.permissions.or(target.fields.permissions.take());
                 target.fields.unread = edit.unread.or(target.fields.unread);
                 target.fields.command = edit.command.or(target.fields.command.take());
-                Ok(json!(target))
+                let mut view = json!(target);
+                view["shell_changed"] = json!(shell_changed);
+                Ok(view)
             }
             ("DELETE", ["machines", id]) => remove(&mut self.machines, id, |machine| &machine.id),
             ("POST", ["artifacts"]) => {
@@ -1263,6 +1334,20 @@ impl LibraryEdit {
         }
         Ok(())
     }
+}
+
+fn update_shell(
+    current: &mut Option<String>,
+    present: bool,
+    shell: Option<String>,
+) -> Result<bool> {
+    if !present {
+        return Ok(false);
+    }
+    let shell = validate_shell(shell)?;
+    let changed = *current != shell;
+    *current = shell;
+    Ok(changed)
 }
 
 fn nonempty(value: String) -> Result<String> {

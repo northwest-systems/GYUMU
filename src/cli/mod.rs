@@ -62,6 +62,12 @@ pub enum Commands {
         port: u16,
         #[arg(long)]
         open: bool,
+        /// Stop the saved UI server and its background sessions.
+        #[arg(long, conflicts_with_all = ["open", "ephemeral"])]
+        stop: bool,
+        /// Exit the server on UI detach while leaving tmux sessions alive.
+        #[arg(long)]
+        ephemeral: bool,
     },
     /// Inspect terminal, environment, and provider capabilities
     Doctor {
@@ -258,6 +264,8 @@ pub enum Commands {
     /// Internal per-pane OSC 7501 bypass relay (attached via tmux pipe-pane -O, exits on pane EOF)
     #[command(name = "_osc7501-relay", hide = true)]
     InternalOsc7501Relay {
+        #[arg(long, hide = true)]
+        reply_pane: Option<String>,
         #[arg(long)]
         socket: String,
         #[arg(long)]
@@ -562,13 +570,20 @@ pub fn run() -> Result<()> {
 
     // Fast path: OSC 7501 pipe-pane relay does not need SQLite or project config.
     if let Commands::InternalOsc7501Relay {
+        reply_pane,
         socket,
         session,
         wrap_dcs,
         sink,
     } = cli.command
     {
-        return crate::terminal::osc7501::run_relay(&socket, &session, wrap_dcs, sink.as_deref());
+        return crate::terminal::osc7501::run_relay(
+            &socket,
+            &session,
+            wrap_dcs,
+            sink.as_deref(),
+            reply_pane.as_deref(),
+        );
     }
 
     if let Commands::Update {
@@ -627,8 +642,19 @@ pub fn run() -> Result<()> {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let data_dir = cli.data_dir.as_deref();
 
-    if let Commands::Ui { host, port, open } = &cli.command {
-        return crate::ui::serve(&project_root, data_dir, host, *port, *open);
+    if let Commands::Ui {
+        host,
+        port,
+        open,
+        stop,
+        ephemeral,
+    } = &cli.command
+    {
+        return if *stop {
+            crate::ui::stop(&project_root, data_dir)
+        } else {
+            crate::ui::serve(&project_root, data_dir, host, *port, *open, *ephemeral)
+        };
     }
 
     if let Commands::Init { context_backend } = cli.command {

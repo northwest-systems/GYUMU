@@ -259,3 +259,64 @@ test("neither chat mode submits during IME composition or on another key", () =>
   }
   assert.equal(enter("enter-send", { key: "a" }), false);
 });
+
+
+test("shell picker renders the host default, escaped options, and the effective tmux hint", () => {
+  const escape = script.slice(script.indexOf("const escape ="), script.indexOf("\nlet socket;"));
+  const settings = script.slice(script.indexOf("function shellHint("), script.indexOf("function formText("));
+  const shellCatalog = {
+    default: "sh",
+    shells: [
+      { id: "sh", label: "POSIX <sh>", persistent_tmux: true },
+      { id: "cmd", label: "Command Prompt", persistent_tmux: false }
+    ]
+  };
+  const { shellField, shellHint } = runInNewContext(
+    escape + "\n" + settings + "\n({ shellField, shellHint });", { shellCatalog });
+  assert.match(shellField(), /name="shell"/);
+  assert.match(shellField(), /<option value="">既定のシェル<\/option>/);
+  assert.match(shellField(), /POSIX &lt;sh&gt;/);
+  assert.match(shellField(), /tmux でセッションを継続/);
+  assert.match(shellField("cmd"), /value="cmd" selected/);
+  assert.match(shellField("cmd"), /data-shell-hint hidden/);
+  assert.equal(shellHint("", "cmd"), "");
+  assert.equal(shellHint("sh", "cmd"), "tmux でセッションを継続");
+  assert.match(shellField("fish"), /fish（利用不可）/);
+});
+
+test("desktop close dialog offers keep, stop and cancel in LUMEN controls", async () => {
+  const dialog = page.match(/<dialog id="desktop-close-dialog"[\s\S]*?<\/dialog>/)[0];
+  for (const label of [
+    "GYUMU-UI を閉じる",
+    "バックグラウンドのセッションも閉じますか？",
+    "バックグラウンドで継続して閉じる",
+    "バックグラウンドもすべて終了して閉じる",
+    "キャンセル"
+  ]) assert.ok(dialog.includes(label), label);
+  assert.equal((dialog.match(/<button type="button"/g) ?? []).length, 3);
+  assert.match(dialog, /id="desktop-close-cancel" autofocus/);
+  assert.match(script, /desktop \? requestClose\(\) : setWorkspace\(false, true\)/);
+
+  const closeDialog = { open: false, showModal() { this.open = true; } };
+  const closeCount = {};
+  const closeError = {};
+  const closeButtons = [{}, {}, {}];
+  const choices = [];
+  const desktop = { close: async stop => choices.push(stop) };
+  const request = async () => ({
+    running_targets: ["body-test"],
+    teams: [{ bodies: [{ id: "body-test" }], machines: [{ id: "machine-stopped" }] }]
+  });
+  const methods = script.slice(script.indexOf("async function requestClose("), script.indexOf("\nif (desktop) {", script.indexOf("async function requestClose(")));
+  const { requestClose, confirmDesktopClose } = runInNewContext(
+    "let closingDesktop = false;\n" + methods + "\n({ requestClose, confirmDesktopClose });",
+    { closeDialog, closeCount, closeError, closeButtons, desktop, request, dismissTooltip() {} });
+  await requestClose();
+  assert.equal(closeDialog.open, true);
+  assert.equal(closeCount.hidden, false);
+  assert.match(closeCount.textContent, /ボディ 1 件 ・ 機械 0 件/);
+  await confirmDesktopClose(false);
+  await confirmDesktopClose(true);
+  assert.deepEqual(choices, [false, true]);
+  assert.ok(closeButtons.every(button => !button.disabled));
+});

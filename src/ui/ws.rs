@@ -27,6 +27,10 @@ impl WsHub {
         }
     }
 
+    pub(super) fn disconnect_all(&self) {
+        self.clients.lock().unwrap().clear();
+    }
+
     pub(super) fn changed(&self, method: &str, path: &str) {
         self.broadcast(json!({
             "type": "state.changed", "reason": format!("{method} {path}"),
@@ -88,7 +92,10 @@ impl WsHub {
                     match events.try_recv() {
                         Ok(event) => ws.send(Message::Text(event.to_string()))?,
                         Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            let _ = ws.close(None);
+                            return Ok(());
+                        }
                     }
                 }
                 match ws.read() {
