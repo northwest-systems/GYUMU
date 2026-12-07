@@ -7,7 +7,7 @@ use super::*;
 use crate::context::{PersonaEquipment, compose_persona_markdown};
 use crate::core::ids::IndividualId;
 use crate::profile::SECRETARY_ID;
-use crate::ui::pty_hub::{PtyCommand, PtyLaunchSpec, PtyTargetPlan};
+use crate::ui::pty_hub::{PtyCommand, PtyLaunchSpec, PtyTargetPlan, strip_windows_verbatim};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Workspace {
@@ -29,6 +29,8 @@ struct Notification {
 struct Team {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
     bodies: Vec<Body>,
     machines: Vec<Machine>,
     artifacts: Vec<Artifact>,
@@ -222,6 +224,8 @@ struct LibraryEdit {
 struct Secretary {
     #[serde(default = "default_secretary_persona")]
     pub persona_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
     notes: Vec<String>,
     chat: Vec<Message>,
 }
@@ -268,8 +272,9 @@ impl ChatRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Name {
-    name: String,
+struct TeamEdit {
+    name: Option<String>,
+    workdir: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -305,7 +310,8 @@ struct BriefingSelection {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretaryEdit {
-    persona_id: String,
+    persona_id: Option<String>,
+    workdir: Option<String>,
 }
 
 pub(crate) fn workspace_status(project: &Path, data: Option<&Path>) -> Result<Value> {
@@ -440,7 +446,7 @@ impl Settings {
             .chat
             .push(Message::new(true, request.message));
         self.save_workspace(&workspace)?;
-        let mut response = workspace.secretary_view();
+        let mut response = workspace.secretary_view(self);
         response["delivered"] = json!(true);
         redact_strings(&mut response);
         Ok(response)
@@ -488,6 +494,37 @@ impl Settings {
         Ok(Some(entry))
     }
 
+    fn workdir_path(&self, workdir: Option<&str>) -> PathBuf {
+        let project = strip_windows_verbatim(&self.project);
+        workdir.map_or_else(|| project.clone(), |path| project.join(path))
+    }
+
+    fn resolve_workdir(&self, workdir: Option<&str>) -> Result<PathBuf> {
+        let Some(workdir) = workdir else {
+            return Ok(strip_windows_verbatim(&self.project));
+        };
+        self.workdir_path(Some(workdir))
+            .canonicalize()
+            .ok()
+            .filter(|path| path.is_dir())
+            .map(|path| strip_windows_verbatim(&path))
+            .ok_or_else(|| GyumuError::InvalidArgument(super::super::INVALID_WORKDIR.into()))
+    }
+
+    fn validate_workdir(&self, workdir: Option<String>) -> Result<Option<String>> {
+        let workdir = workdir.filter(|path| !path.is_empty());
+        self.resolve_workdir(workdir.as_deref())?;
+        Ok(workdir)
+    }
+
+    fn workdir_view(&self, view: &mut Value, workdir: Option<&str>) {
+        view["workdir"] = json!(workdir);
+        let path = self
+            .resolve_workdir(workdir)
+            .unwrap_or_else(|_| self.workdir_path(workdir));
+        view["effective_workdir"] = json!(path);
+    }
+
     pub(in crate::ui) fn pty_target_plan(&self, target: &str) -> Result<PtyTargetPlan> {
         let workspace = self.load_workspace()?;
         if target == SECRETARY_ID {
@@ -497,6 +534,7 @@ impl Settings {
                 target,
                 &ProfileId::parse(&workspace.secretary.persona_id)?,
                 1,
+                self.resolve_workdir(workspace.secretary.workdir.as_deref())?,
                 BTreeMap::new(),
             );
         }
@@ -518,6 +556,7 @@ impl Settings {
                             &team.id,
                             &body.persona_id,
                             body.generation,
+                            self.resolve_workdir(team.workdir.as_deref())?,
                             env,
                         )
                     }
@@ -532,7 +571,7 @@ impl Settings {
                         env.insert("GYUMU_TEAM_ID".into(), team.id.clone());
                         env.insert("GYUMU_MACHINE_ID".into(), machine.id.clone());
                         Ok(PtyTargetPlan::Active(PtyLaunchSpec {
-                            workdir: self.project.clone(),
+                            workdir: self.resolve_workdir(team.workdir.as_deref())?,
                             command: PtyCommand::Shell(machine.fields.command.clone()),
                             env,
                         }))
@@ -590,27 +629,45 @@ impl Settings {
                 }
                 json!({
                     "versions": {"gyumu": super::super::GYUMU_VERSION, "ui": super::super::UI_VERSION},
-                    "teams": workspace.teams,
+                    "teams": workspace.teams.iter().map(|team| {
+                        let mut view = json!(team);
+                        self.workdir_view(&mut view, team.workdir.as_deref());
+                        view
+                    }).collect::<Vec<_>>(),
                     "library": workspace.library,
                     "personas": self.persona_summaries(true, &observed)?,
-                    "secretary": workspace.secretary_view(),
+                    "secretary": workspace.secretary_view(self),
                     "unread_notifications": workspace.unread(),
                     "notification_details": workspace.notifications,
                 })
             }
-            ("GET", "/api/secretary") => workspace.secretary_view(),
+            ("GET", "/api/secretary") => workspace.secretary_view(self),
             ("PUT", "/api/secretary") => {
                 check_editable(&body)?;
+                let has_workdir = body.get("workdir").is_some();
                 let edit: SecretaryEdit = serde_json::from_value(body)?;
-                let id = ProfileId::parse(&edit.persona_id)?;
-                self.profiles()?.load(&id)?;
-                let changed = workspace.secretary.persona_id != id.as_str();
-                if changed {
+                if edit.persona_id.is_none() && !has_workdir {
+                    return Err(invalid());
+                }
+                let mut persona_changed = false;
+                if let Some(persona_id) = edit.persona_id {
+                    let id = ProfileId::parse(&persona_id)?;
+                    self.profiles()?.load(&id)?;
+                    persona_changed = workspace.secretary.persona_id != id.as_str();
                     workspace.secretary.persona_id = id.to_string();
+                }
+                let mut workdir_changed = false;
+                if has_workdir {
+                    let workdir = self.validate_workdir(edit.workdir)?;
+                    workdir_changed = workdir != workspace.secretary.workdir;
+                    workspace.secretary.workdir = workdir;
+                }
+                if persona_changed || workdir_changed {
                     self.save_workspace(&workspace)?;
                 }
-                let mut view = workspace.secretary_view();
-                view["persona_changed"] = json!(changed);
+                let mut view = workspace.secretary_view(self);
+                view["persona_changed"] = json!(persona_changed);
+                view["workdir_changed"] = json!(workdir_changed);
                 view
             }
             ("POST", "/api/workspace/notifications/read") => {
@@ -718,26 +775,48 @@ impl Workspace {
         };
         match (method, route) {
             ("POST", ["teams"]) => {
-                let name = name_from(body)?;
+                let edit: TeamEdit = serde_json::from_value(body)?;
+                let name = nonempty(edit.name.ok_or_else(invalid)?)?;
                 self.check_team_name(&name, None)?;
-                added(
+                let workdir = settings.validate_workdir(edit.workdir)?;
+                let mut view = added(
                     &mut self.teams,
                     Team {
                         id: new_id("team"),
                         name,
+                        workdir: workdir.clone(),
                         bodies: vec![],
                         machines: vec![],
                         artifacts: vec![],
                         briefings: vec![],
                     },
-                )
+                )?;
+                settings.workdir_view(&mut view, workdir.as_deref());
+                Ok(view)
             }
             ("PUT", ["teams", id]) => {
                 let index = position(&self.teams, id, |team| &team.id)?;
-                let name = name_from(body)?;
-                self.check_team_name(&name, Some(id))?;
-                self.teams[index].name = name;
-                Ok(json!(self.teams[index]))
+                let has_workdir = body.get("workdir").is_some();
+                let edit: TeamEdit = serde_json::from_value(body)?;
+                if edit.name.is_none() && !has_workdir {
+                    return Err(invalid());
+                }
+                if let Some(name) = edit.name {
+                    let name = nonempty(name)?;
+                    self.check_team_name(&name, Some(id))?;
+                    self.teams[index].name = name;
+                }
+                let team = &mut self.teams[index];
+                let mut workdir_changed = false;
+                if has_workdir {
+                    let workdir = settings.validate_workdir(edit.workdir)?;
+                    workdir_changed = workdir != team.workdir;
+                    team.workdir = workdir;
+                }
+                let mut view = json!(team);
+                settings.workdir_view(&mut view, team.workdir.as_deref());
+                view["workdir_changed"] = json!(workdir_changed);
+                Ok(view)
             }
             ("DELETE", ["teams", id]) => {
                 let index = position(&self.teams, id, |team| &team.id)?;
@@ -805,12 +884,14 @@ impl Workspace {
             })
     }
 
-    fn secretary_view(&self) -> Value {
-        json!({
+    fn secretary_view(&self, settings: &Settings) -> Value {
+        let mut view = json!({
             "persona_id": self.secretary.persona_id,
             "notes": self.secretary.notes,
             "chat": self.secretary.chat,
-        })
+        });
+        settings.workdir_view(&mut view, self.secretary.workdir.as_deref());
+        view
     }
 
     fn status_view(&self) -> Value {
@@ -1107,10 +1188,6 @@ impl LibraryEdit {
         }
         Ok(())
     }
-}
-
-fn name_from(body: Value) -> Result<String> {
-    nonempty(serde_json::from_value::<Name>(body)?.name)
 }
 
 fn nonempty(value: String) -> Result<String> {

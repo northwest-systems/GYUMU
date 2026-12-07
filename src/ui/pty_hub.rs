@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::core::error::{GyumuError, Result};
+use crate::terminal::osc7501::OscBypassExtractor;
 
 use super::BASE64;
 use super::settings::Settings;
@@ -50,6 +51,8 @@ pub trait PtyBridge: Send + Sync {
 
 const INPUT_QUEUE: usize = 32;
 const CHAT_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const CHAT_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
+const CHAT_SUBMIT_DELAY: Duration = Duration::from_millis(100);
 const PTY_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 struct PtyInput {
@@ -57,11 +60,28 @@ struct PtyInput {
     confirmation: Option<(Instant, mpsc::Sender<bool>)>,
 }
 
-#[derive(Default)]
 struct PtyOutput {
-    ring: String,
+    stream_id: String,
+    ring: VecDeque<String>,
+    ring_bytes: usize,
+    ring_start: usize,
+    offset: usize,
     subscribers: HashSet<Uuid>,
     exited: bool,
+}
+
+impl Default for PtyOutput {
+    fn default() -> Self {
+        Self {
+            stream_id: Uuid::new_v4().simple().to_string(),
+            ring: VecDeque::new(),
+            ring_bytes: 0,
+            ring_start: 0,
+            offset: 0,
+            subscribers: HashSet::new(),
+            exited: false,
+        }
+    }
 }
 
 pub(super) struct LivePtySession {
@@ -136,10 +156,10 @@ impl PortablePtyHub {
             return false;
         };
         let (sent, result) = mpsc::channel();
-        let deadline = Instant::now() + CHAT_WRITE_TIMEOUT;
+        let deadline = Instant::now() + CHAT_STARTUP_TIMEOUT + CHAT_WRITE_TIMEOUT;
         writer
             .try_send(PtyInput {
-                data: format!("{message}\r"),
+                data: message.to_owned(),
                 confirmation: Some((deadline, sent)),
             })
             .is_ok()
@@ -252,11 +272,14 @@ impl PortablePtyHub {
         let master = Arc::new(Mutex::new(Some(pair.master)));
         let output = Arc::new(Mutex::new(PtyOutput::default()));
         let alive = Arc::new(AtomicBool::new(true));
+        let ready = Arc::new(AtomicBool::new(false));
+        let startup_deadline = Instant::now() + CHAT_STARTUP_TIMEOUT;
         let accept_events = Arc::new(AtomicBool::new(true));
         let (writer, input) = mpsc::sync_channel::<PtyInput>(INPUT_QUEUE);
         let (stop, stopped) = mpsc::channel();
 
         let writer_alive = Arc::clone(&alive);
+        let writer_ready = Arc::clone(&ready);
         let writer_thread = thread::spawn(move || {
             while writer_alive.load(Ordering::Acquire) {
                 let input = match input.recv_timeout(PTY_POLL_INTERVAL) {
@@ -265,14 +288,17 @@ impl PortablePtyHub {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 let deadline = input.confirmation.as_ref().map(|(deadline, _)| *deadline);
-                let sent = write_pty(
-                    &mut pty_writer,
-                    input.data.as_bytes(),
-                    &writer_alive,
-                    deadline,
-                );
                 if let Some((_, confirmation)) = input.confirmation {
+                    while writer_alive.load(Ordering::Acquire)
+                        && !writer_ready.load(Ordering::Acquire)
+                        && Instant::now() < startup_deadline
+                    {
+                        thread::sleep(PTY_POLL_INTERVAL);
+                    }
+                    let sent = submit_chat(&mut pty_writer, &input.data, &writer_alive, deadline);
                     let _ = confirmation.send(sent);
+                } else {
+                    write_pty(&mut pty_writer, input.data.as_bytes(), &writer_alive, None);
                 }
             }
         });
@@ -286,22 +312,26 @@ impl PortablePtyHub {
         let reader_accept_events = Arc::clone(&accept_events);
         let reader_thread = thread::spawn(move || {
             let mut buf = [0u8; 4096];
-            let mut sanitizer = TerminalOutput::default();
-            let mut mask = SecretMask::new(std::env::var("GYUMU_LEASE_TOKEN").ok());
+            let mut terminal = TerminalOutput::new(std::env::var("GYUMU_LEASE_TOKEN").ok());
             #[cfg(unix)]
             let mut remaining_after_exit = RING_LIMIT;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(count) => {
-                        let (plain, sequences) = sanitizer.feed(&buf[..count]);
+                        let (text, sequences) = terminal.feed(&buf[..count]);
+                        // ConPTY may emit VT initialization before the program emits text or OSC.
+                        // Mark readiness before recording OSC, which can need the Settings lock.
+                        if terminal.has_text || !sequences.is_empty() {
+                            ready.store(true, Ordering::Release);
+                        }
                         for seq in sequences {
-                            let Some((protocol, payload)) = parse_osc_sequence(&seq) else {
+                            let Some((protocol, payload)) = osc_bypass_payload(&seq) else {
                                 continue;
                             };
                             if let Some(hub) = reader_hub.upgrade() {
                                 if protocol == "osc7577" {
-                                    if let Some(message) = decode_osc7577_chat_message(&payload) {
+                                    if let Some(message) = decode_osc7577_chat_message(payload) {
                                         let message = super::settings::display_text(message);
                                         {
                                             let output = reader_output.lock().unwrap();
@@ -329,7 +359,7 @@ impl PortablePtyHub {
                                         }
                                     }
                                 } else {
-                                    let payload = super::settings::display_text(payload);
+                                    let payload = super::settings::display_text(payload.to_owned());
                                     {
                                         let settings = settings.lock().unwrap();
                                         if !reader_accept_events.load(Ordering::Acquire) {
@@ -352,12 +382,7 @@ impl PortablePtyHub {
                                 }
                             }
                         }
-                        publish_output(
-                            &reader_output,
-                            &reader_hub,
-                            &reader_target,
-                            mask.feed(&plain),
-                        );
+                        publish_output(&reader_output, &reader_hub, &reader_target, text);
                         #[cfg(unix)]
                         if !reader_alive.load(Ordering::Acquire) {
                             remaining_after_exit = remaining_after_exit.saturating_sub(count);
@@ -376,7 +401,7 @@ impl PortablePtyHub {
                     Err(_) => break,
                 }
             }
-            let text = mask.feed(&sanitizer.finish()) + &mask.finish();
+            let text = terminal.finish();
             publish_output(&reader_output, &reader_hub, &reader_target, text);
         });
 
@@ -434,14 +459,14 @@ impl PtyBridge for PortablePtyHub {
             output.subscribers.insert(client);
         }
         if let Some(hub) = self.hub.lock().unwrap().upgrade() {
-            if !output.ring.is_empty() {
-                hub.send_to_client(
-                    client,
-                    json!({
-                        "type": "pty.out", "target": target, "data": output.ring, "snapshot": true,
-                    }),
-                );
-            }
+            let snapshot: String = output.ring.iter().map(String::as_str).collect();
+            hub.send_to_client(
+                client,
+                json!({
+                    "type": "pty.out", "target": target, "data": snapshot, "snapshot": true,
+                    "stream_id": output.stream_id, "offset": output.ring_start,
+                }),
+            );
             if output.exited {
                 hub.send_to_client(client, json!({ "type": "pty.exit", "target": target }));
             }
@@ -532,23 +557,42 @@ fn write_pty(
     writer.flush().is_ok()
 }
 
+fn submit_chat(
+    writer: &mut impl Write,
+    message: &str,
+    alive: &AtomicBool,
+    deadline: Option<Instant>,
+) -> bool {
+    if !write_pty(writer, message.as_bytes(), alive, deadline) {
+        return false;
+    }
+    thread::sleep(CHAT_SUBMIT_DELAY);
+    write_pty(writer, b"\r", alive, deadline)
+}
+
 fn publish_output(output: &Mutex<PtyOutput>, hub: &Weak<WsHub>, target: &str, text: String) {
     if text.is_empty() {
         return;
     }
     let mut output = output.lock().unwrap();
-    output.ring.push_str(&text);
-    if output.ring.len() > RING_LIMIT {
-        let start = output
-            .ring
-            .ceil_char_boundary(output.ring.len() - RING_LIMIT);
-        output.ring.drain(..start);
-    }
     if let Some(hub) = hub.upgrade() {
-        let event = json!({ "type": "pty.out", "target": target, "data": text });
+        let event = json!({
+            "type": "pty.out", "target": target, "data": text,
+            "stream_id": output.stream_id, "offset": output.offset,
+        });
         for &client in &output.subscribers {
             hub.send_to_client(client, event.clone());
         }
+    }
+    // Replay offsets count UTF-16 code units so the browser can slice at the same boundary.
+    // Each chunk ends at a UTF-8 and escape sequence boundary.
+    output.offset += text.encode_utf16().count();
+    output.ring_bytes += text.len();
+    output.ring.push_back(text);
+    while output.ring_bytes > RING_LIMIT {
+        let discarded = output.ring.pop_front().unwrap();
+        output.ring_bytes -= discarded.len();
+        output.ring_start += discarded.encode_utf16().count();
     }
 }
 
@@ -705,17 +749,17 @@ fn build_shell_command(command: Option<&str>) -> CommandBuilder {
     }
 }
 
-fn parse_osc_sequence(seq: &[u8]) -> Option<(&'static str, String)> {
-    let inner = seq.strip_prefix(b"\x1b]")?;
+fn osc_bypass_payload(seq: &str) -> Option<(&'static str, &str)> {
+    let inner = seq.strip_prefix("\x1b]")?;
     let trimmed = inner
-        .strip_suffix(b"\x1b\\")
-        .or_else(|| inner.strip_suffix(b"\x07"))?;
-    if let Some(payload) = trimmed.strip_prefix(b"7501;") {
-        Some(("osc7501", String::from_utf8_lossy(payload).into_owned()))
-    } else if let Some(payload) = trimmed.strip_prefix(b"7577;") {
-        Some(("osc7577", String::from_utf8_lossy(payload).into_owned()))
+        .strip_suffix("\x1b\\")
+        .or_else(|| inner.strip_suffix('\x07'))?;
+    if let Some(payload) = trimmed.strip_prefix("7501;") {
+        Some(("osc7501", payload))
     } else {
-        None
+        trimmed
+            .strip_prefix("7577;")
+            .map(|payload| ("osc7577", payload))
     }
 }
 
@@ -777,101 +821,235 @@ enum EscapeState {
     },
 }
 
-#[derive(Default)]
 struct TerminalOutput {
     state: EscapeState,
-    utf8: Vec<u8>,
-    osc: Vec<u8>,
+    utf8_tail: Vec<u8>,
+    sequence: String,
+    mask: SecretMask,
+    has_text: bool,
 }
 
 impl TerminalOutput {
-    fn feed(&mut self, bytes: &[u8]) -> (String, Vec<Vec<u8>>) {
-        let mut sequences = Vec::new();
-        for &byte in bytes {
-            match self.state {
-                EscapeState::Text => match byte {
-                    0x1b => self.state = EscapeState::Esc,
-                    b'\n' | b'\t' | 0x20..=0x7e | 0x80..=0xff => self.utf8.push(byte),
-                    _ => {}
-                },
-                EscapeState::Esc => match byte {
-                    b'[' => self.state = EscapeState::Csi,
-                    b']' | b'P' | b'_' | b'^' | b'X' => {
-                        self.osc.clear();
-                        self.osc.extend_from_slice(b"\x1b]");
-                        self.state = EscapeState::ControlString {
-                            osc: byte == b']',
-                            escaped: false,
-                        };
-                    }
-                    0x20..=0x2f => self.state = EscapeState::Intermediate,
-                    0x1b => {}
-                    _ => self.state = EscapeState::Text,
-                },
-                EscapeState::Intermediate | EscapeState::Csi => {
-                    let final_byte = if matches!(self.state, EscapeState::Csi) {
-                        0x40
-                    } else {
-                        0x30
-                    };
-                    if (final_byte..=0x7e).contains(&byte) {
-                        self.state = EscapeState::Text;
-                    } else if byte == 0x1b {
-                        self.state = EscapeState::Esc;
-                    }
-                }
-                EscapeState::ControlString { osc, escaped } => {
-                    if (osc && byte == 0x07) || (escaped && byte == b'\\') {
-                        if osc && !self.osc.is_empty() {
-                            if byte == b'\\' {
-                                self.osc.push(0x1b);
-                            }
-                            self.osc.push(byte);
-                            sequences.push(std::mem::take(&mut self.osc));
-                        }
-                        self.state = EscapeState::Text;
-                    } else {
-                        if osc && !self.osc.is_empty() {
-                            if escaped || self.osc.len() == 64 * 1024 {
-                                self.osc.clear();
-                            } else if byte != 0x1b {
-                                self.osc.push(byte);
-                            }
-                        }
-                        self.state = EscapeState::ControlString {
-                            osc,
-                            escaped: byte == 0x1b && (osc || !escaped),
-                        };
-                    }
-                }
+    fn new(lease: Option<String>) -> Self {
+        Self {
+            state: EscapeState::Text,
+            utf8_tail: Vec::new(),
+            sequence: String::new(),
+            mask: SecretMask::new(lease),
+            has_text: false,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> (String, Vec<String>) {
+        let mut input = std::mem::take(&mut self.utf8_tail);
+        input.extend_from_slice(bytes);
+        let mut end = input.len();
+        let tail = input
+            .iter()
+            .rev()
+            .take(3)
+            .take_while(|&&b| b & 0xc0 == 0x80)
+            .count();
+        if tail < input.len() {
+            let start = input.len() - tail - 1;
+            if std::str::from_utf8(&input[start..]).is_err_and(|error| error.error_len().is_none())
+            {
+                end = start;
             }
+        }
+        self.utf8_tail.extend_from_slice(&input[end..]);
+        let input = &input[..end];
+        if let Ok(text) = std::str::from_utf8(input) {
+            return self.consume(text);
         }
         let mut text = String::new();
-        let mut remaining = self.utf8.as_slice();
-        while !remaining.is_empty() {
-            match std::str::from_utf8(remaining) {
-                Ok(valid) => {
-                    text.push_str(valid);
-                    remaining = &[];
+        for chunk in input.utf8_chunks() {
+            text.push_str(chunk.valid());
+            match chunk.invalid() {
+                [] => {}
+                [byte @ 0x80..=0x9f] => text.push(char::from(*byte)),
+                _ => text.push('\u{fffd}'),
+            }
+        }
+        self.consume(&text)
+    }
+
+    fn consume(&mut self, input: &str) -> (String, Vec<String>) {
+        let mut output = String::new();
+        let mut bypass = Vec::new();
+        for ch in input.chars() {
+            if let EscapeState::ControlString { osc, escaped } = self.state {
+                if matches!(ch, '\x18' | '\x1a') {
+                    self.sequence.clear();
+                    self.state = EscapeState::Text;
+                    continue;
                 }
-                Err(error) => {
-                    let (valid, invalid) = remaining.split_at(error.valid_up_to());
-                    text.push_str(std::str::from_utf8(valid).unwrap());
-                    remaining = invalid;
-                    let Some(len) = error.error_len() else { break };
-                    text.push('\u{fffd}');
-                    remaining = &invalid[len..];
+                if ch == '\u{9c}' || (osc && ch == '\x07') || (escaped && ch == '\\') {
+                    let suffix = if escaped && ch == '\\' {
+                        2
+                    } else {
+                        ch.len_utf8()
+                    };
+                    self.finish_control_string(ch, suffix, osc, &mut bypass, &mut output);
+                    continue;
+                }
+                if !osc || !escaped {
+                    if !self.sequence.is_empty() {
+                        self.sequence.push(ch);
+                        if self.sequence.len() > RING_LIMIT {
+                            self.sequence.clear();
+                        }
+                    }
+                    self.state = EscapeState::ControlString {
+                        osc,
+                        escaped: ch == '\x1b' && (osc || !escaped),
+                    };
+                    continue;
+                }
+                // ESC cancels OSC unless it is part of its terminator.
+                self.sequence.clear();
+                self.sequence.push('\x1b');
+                self.state = EscapeState::Esc;
+            }
+
+            match ch {
+                '\x1b' => {
+                    self.sequence.clear();
+                    self.sequence.push(ch);
+                    self.state = EscapeState::Esc;
+                    continue;
+                }
+                '\x18' | '\x1a' if !matches!(self.state, EscapeState::Text) => {
+                    self.sequence.clear();
+                    self.state = EscapeState::Text;
+                    continue;
+                }
+                _ => {}
+            }
+
+            let complete = match self.state {
+                EscapeState::Text => {
+                    self.state = match ch {
+                        '\u{9b}' => EscapeState::Csi,
+                        '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => {
+                            EscapeState::ControlString {
+                                osc: ch == '\u{9d}',
+                                escaped: false,
+                            }
+                        }
+                        _ => {
+                            if ch.is_control() && !matches!(ch, '\t' | '\n' | '\x0b' | '\x0c') {
+                                self.mask.control(ch.to_string(), &mut output);
+                            } else {
+                                self.has_text |= !ch.is_whitespace();
+                                self.mask.push(ch, &mut output);
+                            }
+                            continue;
+                        }
+                    };
+                    self.sequence.push(ch);
+                    false
+                }
+                EscapeState::Esc => {
+                    self.sequence.push(ch);
+                    self.state = match ch {
+                        '[' => EscapeState::Csi,
+                        ']' | 'P' | 'X' | '^' | '_' => EscapeState::ControlString {
+                            osc: ch == ']',
+                            escaped: false,
+                        },
+                        ' '..='/' => EscapeState::Intermediate,
+                        '\x00'..='\x1f' | '\x7f' => EscapeState::Esc,
+                        _ => EscapeState::Text,
+                    };
+                    matches!(self.state, EscapeState::Text)
+                }
+                EscapeState::Intermediate | EscapeState::Csi => {
+                    if self.sequence.len() < RING_LIMIT {
+                        self.sequence.push(ch);
+                    }
+                    let first_final = if matches!(self.state, EscapeState::Csi) {
+                        '@'
+                    } else {
+                        '0'
+                    };
+                    (first_final..='~').contains(&ch)
+                }
+                EscapeState::ControlString { .. } => unreachable!(),
+            };
+            if complete {
+                self.state = EscapeState::Text;
+                let sequence = std::mem::take(&mut self.sequence);
+                if sequence.len() < RING_LIMIT {
+                    self.mask.control(sequence, &mut output);
                 }
             }
         }
-        let consumed = self.utf8.len() - remaining.len();
-        self.utf8.drain(..consumed);
-        (text, sequences)
+        (output, bypass)
+    }
+
+    fn finish_control_string(
+        &mut self,
+        terminator: char,
+        suffix: usize,
+        osc: bool,
+        bypass: &mut Vec<String>,
+        output: &mut String,
+    ) {
+        self.state = EscapeState::Text;
+        if self.sequence.is_empty() {
+            return;
+        }
+        let mut sequence = std::mem::take(&mut self.sequence);
+        sequence.push(terminator);
+        let prefix = if sequence.starts_with('\x1b') {
+            2
+        } else {
+            sequence.chars().next().unwrap().len_utf8()
+        };
+        if osc && let Some(command) = extract_osc(&sequence, prefix, suffix) {
+            bypass.push(command);
+            return;
+        }
+
+        let tail = sequence.split_off(sequence.len() - suffix);
+        let payload = sequence.split_off(prefix);
+        let mut mask = SecretMask::new(self.mask.lease.clone());
+        for ch in payload.chars() {
+            if ch.is_control() && !ch.is_whitespace() {
+                mask.control(ch.to_string(), &mut sequence);
+            } else {
+                mask.push(ch, &mut sequence);
+            }
+        }
+        mask.finish(&mut sequence);
+        sequence.push_str(&tail);
+        self.mask.control(sequence, output);
     }
 
     fn finish(&mut self) -> String {
-        String::from_utf8_lossy(&std::mem::take(&mut self.utf8)).into_owned()
+        let tail = std::mem::take(&mut self.utf8_tail);
+        let (mut output, _) = self.consume(&String::from_utf8_lossy(&tail));
+        self.mask.finish(&mut output);
+        output
     }
+}
+
+fn extract_osc(sequence: &str, prefix: usize, suffix: usize) -> Option<String> {
+    let mut normalized = String::new();
+    let raw = if sequence.starts_with("\x1b]") && !sequence.ends_with('\u{9c}') {
+        sequence
+    } else {
+        normalized.push_str("\x1b]");
+        normalized.push_str(&sequence[prefix..sequence.len() - suffix]);
+        normalized.push('\x07');
+        &normalized
+    };
+    OscBypassExtractor::new()
+        .feed(raw.as_bytes())
+        .into_iter()
+        .next()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
 }
 
 const SECRET_PREFIXES: &[&str] = &[
@@ -892,6 +1070,8 @@ const SECRET_PREFIXES: &[&str] = &[
 struct SecretMask {
     lease: Option<String>,
     pending: String,
+    controls: VecDeque<(usize, String)>,
+    control_bytes: usize,
     masking: bool,
     word_boundary: bool,
 }
@@ -901,93 +1081,193 @@ impl SecretMask {
         Self {
             lease: lease.filter(|token| !token.is_empty()),
             pending: String::new(),
+            controls: VecDeque::new(),
+            control_bytes: 0,
             masking: false,
             word_boundary: true,
         }
     }
 
-    fn feed(&mut self, text: &str) -> String {
-        let mut redacted = String::new();
-        for ch in text.chars() {
-            if self.masking {
-                if ch.is_whitespace()
-                    || matches!(ch, '"' | '\'' | ',' | ';' | ')' | '(' | '<' | '>')
-                {
-                    self.masking = false;
-                } else {
-                    continue;
-                }
-            }
-            self.pending.push(ch);
-            while !self.pending.is_empty() {
-                let exact = self.lease.as_deref() == Some(&self.pending);
-                let prefix = SECRET_PREFIXES.contains(&self.pending.as_str())
-                    || (self.word_boundary && self.pending == "sk-");
-                if exact || prefix {
-                    redacted.push_str("[hidden credential-like value]");
-                    self.pending.clear();
-                    self.masking = prefix;
-                    self.word_boundary = false;
-                } else if self
-                    .lease
-                    .as_ref()
-                    .is_some_and(|lease| lease.starts_with(&self.pending))
-                    || SECRET_PREFIXES
-                        .iter()
-                        .any(|prefix| prefix.starts_with(&self.pending))
-                    || (self.word_boundary && "sk-".starts_with(&self.pending))
-                {
-                    break;
-                } else {
-                    let first = self.pending.chars().next().unwrap();
-                    redacted.push(first);
-                    self.pending.drain(..first.len_utf8());
-                    self.word_boundary = !first.is_alphanumeric() && first != '_';
-                }
-            }
+    fn control(&mut self, sequence: String, output: &mut String) {
+        if self.control_bytes + sequence.len() > RING_LIMIT {
+            self.release_controls(output);
         }
-        redacted
+        if self.pending.is_empty() {
+            output.push_str(&sequence);
+        } else {
+            self.control_bytes += sequence.len();
+            self.controls.push_back((self.pending.len(), sequence));
+        }
     }
 
-    fn finish(&mut self) -> String {
-        std::mem::take(&mut self.pending)
+    fn release_controls(&mut self, output: &mut String) {
+        for (_, sequence) in self.controls.drain(..) {
+            output.push_str(&sequence);
+        }
+        self.control_bytes = 0;
+    }
+
+    fn push(&mut self, ch: char, output: &mut String) {
+        if self.masking {
+            if ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ';' | ')' | '(' | '<' | '>') {
+                self.masking = false;
+            } else {
+                return;
+            }
+        }
+        self.pending.push(ch);
+        while !self.pending.is_empty() {
+            let exact = self.lease.as_deref() == Some(&self.pending);
+            let prefix = SECRET_PREFIXES.contains(&self.pending.as_str())
+                || (self.word_boundary && self.pending == "sk-");
+            if exact || prefix {
+                output.push_str("[hidden credential-like value]");
+                self.pending.clear();
+                self.release_controls(output);
+                self.masking = prefix;
+                self.word_boundary = false;
+            } else if self
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.starts_with(&self.pending))
+                || SECRET_PREFIXES
+                    .iter()
+                    .any(|prefix| prefix.starts_with(&self.pending))
+                || (self.word_boundary && "sk-".starts_with(&self.pending))
+            {
+                break;
+            } else {
+                self.emit_first(output);
+            }
+        }
+    }
+
+    fn emit_first(&mut self, output: &mut String) {
+        let first = self.pending.chars().next().unwrap();
+        output.push(first);
+        self.pending.drain(..first.len_utf8());
+        self.word_boundary = !first.is_alphanumeric() && first != '_';
+        for (offset, _) in &mut self.controls {
+            *offset -= first.len_utf8();
+        }
+        while self
+            .controls
+            .front()
+            .is_some_and(|(offset, _)| *offset == 0)
+        {
+            let (_, sequence) = self.controls.pop_front().unwrap();
+            self.control_bytes -= sequence.len();
+            output.push_str(&sequence);
+        }
+    }
+
+    fn finish(&mut self, output: &mut String) {
+        while !self.pending.is_empty() {
+            self.emit_first(output);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SecretMask, TerminalOutput, decode_osc7577_chat_message, parse_osc_sequence};
+    use super::*;
+
+    #[test]
+    fn chat_flushes_body_then_submits_carriage_return_separately() {
+        #[derive(Default)]
+        struct Writer {
+            writes: Vec<(Option<Vec<u8>>, Instant)>,
+        }
+        impl Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.writes.push((Some(bytes.to_vec()), Instant::now()));
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.writes.push((None, Instant::now()));
+                Ok(())
+            }
+        }
+        let mut writer = Writer::default();
+        assert!(submit_chat(
+            &mut writer,
+            "first\nsecond",
+            &AtomicBool::new(true),
+            None,
+        ));
+        assert_eq!(
+            writer
+                .writes
+                .iter()
+                .map(|(bytes, _)| bytes.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some(b"first\nsecond".as_slice()),
+                None,
+                Some(b"\r".as_slice()),
+                None
+            ],
+        );
+        assert!(writer.writes[2].1.duration_since(writer.writes[1].1) >= CHAT_SUBMIT_DELAY);
+    }
 
     #[test]
     fn preserves_utf8_and_control_sequences_at_every_read_boundary() {
-        let input = "あ\x1b[31mい\x1b(B\x1b]0;secret title\x07\x1b]7577;応答\x1b\\\x1bPconcealed\x1b\\\r\nう";
+        let input = "あ\x1b[31mい\x1b(B\x1b]0;title\x07\x1b]7501;idle\x07\x1b]7577;応答\x1b\\\x1bPignored\x1b\\\r\nう😀";
         for split in 0..=input.len() {
-            let mut output = TerminalOutput::default();
+            let mut output = TerminalOutput::new(None);
             let (left, mut sequences) = output.feed(&input.as_bytes()[..split]);
             let (right, trailing) = output.feed(&input.as_bytes()[split..]);
-            assert_eq!(left + &right + &output.finish(), "あい\nう", "{split}");
+            assert_eq!(
+                left + &right + &output.finish(),
+                "あ\x1b[31mい\x1b(B\x1b]0;title\x07\x1bPignored\x1b\\\r\nう😀",
+                "{split}"
+            );
             sequences.extend(trailing);
             assert_eq!(sequences.len(), 2, "{split}");
-            assert_eq!(parse_osc_sequence(&sequences[0]), None);
-            assert_eq!(
-                parse_osc_sequence(&sequences[1]),
-                Some(("osc7577", "応答".into()))
-            );
+            assert_eq!(osc_bypass_payload(&sequences[0]), Some(("osc7501", "idle")));
+            assert_eq!(osc_bypass_payload(&sequences[1]), Some(("osc7577", "応答")));
         }
     }
 
     #[test]
+    fn extracts_c1_osc_and_keeps_c1_csi_and_complete_ring_chunks() {
+        let mut terminal = TerminalOutput::new(None);
+        let (first, events) = terminal.feed(b"\x9b2J\x9d7501;idle\x9c\xf0\x9f");
+        assert_eq!(first, "\u{9b}2J");
+        assert_eq!(osc_bypass_payload(&events[0]), Some(("osc7501", "idle")));
+        assert!(!terminal.has_text);
+        let (second, events) = terminal.feed(b"\x98\x80");
+        assert_eq!(second, "😀");
+        assert!(terminal.has_text);
+        assert!(events.is_empty());
+
+        let output = Mutex::new(PtyOutput::default());
+        let hub = Weak::new();
+        publish_output(&output, &hub, "terminal-test", first);
+        publish_output(&output, &hub, "terminal-test", second);
+        publish_output(&output, &hub, "terminal-test", "A".repeat(RING_LIMIT - 4));
+        let output = output.lock().unwrap();
+        assert_eq!(output.ring_start, 3);
+        assert_eq!(output.offset, RING_LIMIT + 1);
+        assert_eq!(output.ring[0], "😀");
+        assert_eq!(output.ring_bytes, RING_LIMIT);
+    }
+
+    #[test]
     fn masks_terminal_secrets_split_across_reads_and_ansi_sequences() {
-        let input = b"before sk-\x1b[32mproj-fake-token ghp_fake gho_fake lease-fixture GYUMU_LEASE_TOKEN=another after";
+        let input = b"before sk-\x1b[32mproj-fake-token ghp_fake gho_fake lease-\x1b[0mfixture GYUMU_LEASE_TOKEN=another after\x1b]2;ghp_title\x07";
         let hidden = "[hidden credential-like value]";
         for split in 0..=input.len() {
-            let mut output = TerminalOutput::default();
-            let mut mask = SecretMask::new(Some("lease-fixture".into()));
-            let left = mask.feed(&output.feed(&input[..split]).0);
-            let right = mask.feed(&output.feed(&input[split..]).0);
+            let mut output = TerminalOutput::new(Some("lease-fixture".into()));
+            let (left, _) = output.feed(&input[..split]);
+            let (right, _) = output.feed(&input[split..]);
             assert_eq!(
-                left + &right + &mask.finish(),
-                format!("before {hidden} {hidden} {hidden} {hidden} {hidden} after"),
+                left + &right + &output.finish(),
+                format!(
+                    "before {hidden}\x1b[32m {hidden} {hidden} {hidden}\x1b[0m {hidden} after\x1b]2;{hidden}\x07"
+                ),
                 "{split}"
             );
         }

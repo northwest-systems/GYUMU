@@ -509,11 +509,21 @@ fn handle(
         })
         .map_err(error_response)?;
     if changes && value["delivered"] != false {
-        let secretary_changed =
-            method == "PUT" && path == "/api/secretary" && value["persona_changed"] == true;
+        let secretary_edit = method == "PUT" && path == "/api/secretary";
+        let persona_changed = secretary_edit && value["persona_changed"] == true;
+        let workdir_changed = method == "PUT" && value["workdir_changed"] == true;
         if let Ok(mut live) = settings.live_pty_targets() {
-            if secretary_changed {
+            if persona_changed || (secretary_edit && workdir_changed) {
                 live.remove(crate::profile::SECRETARY_ID);
+            }
+            if workdir_changed && path.starts_with("/api/teams/") {
+                for key in ["bodies", "machines"] {
+                    if let Some(items) = value[key].as_array() {
+                        for id in items.iter().filter_map(|item| item["id"].as_str()) {
+                            live.remove(id);
+                        }
+                    }
+                }
             }
             if method == "POST"
                 && path.ends_with("/generation")
@@ -523,13 +533,19 @@ fn handle(
             }
             retired.extend(pty_hub.remove_stopped(&live));
         }
-        if secretary_changed {
+        if persona_changed && !workdir_changed {
             let started =
                 pty_hub.ensure_running(&settings, crate::profile::SECRETARY_ID, &mut retired);
             if let Err(error) = &started {
                 tracing::warn!("Could not restart secretary PTY: {error}");
             }
             value["started"] = json!(started.is_ok());
+        }
+        if method == "PUT"
+            && path.starts_with("/api/teams/")
+            && let Some(fields) = value.as_object_mut()
+        {
+            fields.remove("workdir_changed");
         }
         hub.changed(&method, &path);
     }
@@ -552,9 +568,14 @@ fn read_before(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant) -> 
     }
 }
 
+const INVALID_WORKDIR: &str = "The working directory must be an existing directory.";
+
 fn error_response(error: GyumuError) -> Response {
     // Parser errors and tool diagnostics may contain raw configuration or credentials.
     let (status, message) = match error {
+        GyumuError::InvalidArgument(message) if message == INVALID_WORKDIR => {
+            ("400 Bad Request", INVALID_WORKDIR)
+        }
         GyumuError::InvalidArgument(_) | GyumuError::Json(_) => (
             "400 Bad Request",
             "Check the submitted values and required fields.",

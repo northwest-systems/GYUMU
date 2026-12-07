@@ -27,7 +27,18 @@
   background: var(--bg);
 }
 *, *::before, *::after { box-sizing: border-box; border-radius: 0px; }
-html { scrollbar-gutter: stable; }
+html, #screen, .sidebar, .team-tree, .party-roster, .party-detail, .chat-log, .terminal,
+.osc-strip pre, .diff-view, .search-results, .model-menu, dialog, .preview, textarea {
+  scrollbar-gutter: stable;
+}
+html { overflow: hidden scroll; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: #101b28; }
+::-webkit-scrollbar-thumb { background: #436884; }
+::-webkit-scrollbar-thumb:hover { background: var(--glow); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: #436884 #101b28; }
+}
 body { margin: 0; min-width: 0; }
 h1, h2, h3, p, figure, pre, ul { margin: 0; }
 h1, h2, h3, strong { font-weight: 500; }
@@ -100,7 +111,7 @@ svg { display: block; }
 .search-box .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
 #global-search { width: 100%; padding-left: 40px; }
 ::placeholder { color: var(--muted); opacity: 1; }
-.search-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; padding: 8px; display: grid; gap: 4px; max-height: 60vh; overflow: auto; background: #142537; border: var(--border-w) solid var(--border); }
+.search-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; padding: 8px; display: grid; gap: 4px; max-height: 60vh; overflow: hidden scroll; background: #142537; border: var(--border-w) solid var(--border); }
 .search-results button { width: 100%; text-align: left; }
 .shell { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 4fr); padding: 0; min-height: calc(100dvh - 66px); }
 .sidebar { display: flex; flex-direction: column; min-width: 0; gap: 16px; border-right: 1px solid var(--line); }
@@ -126,6 +137,9 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .heading-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; flex-wrap: nowrap; }
 .heading-actions > select { flex: none; }
 .page-title + * { margin: 16px 24px 24px; }
+.team-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; height: auto; padding-block: 8px; }
+.team-workdir { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.team-workdir code { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .overview-grid { align-items: start; }
 .overview-grid, .layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .overview-card { display: grid; grid-template-rows: 45px auto auto; gap: 16px; }
@@ -163,7 +177,7 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .model-combo input { flex: 1; padding-right: 32px; }
 .model-combo-toggle { position: absolute; right: 0; top: 0; width: 32px; height: 32px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
 .model-combo-toggle:hover { color: var(--glow-core); background: transparent; }
-.model-menu { position: absolute; top: calc(100% + 4px); inset-inline: 0; z-index: 8; display: grid; gap: 4px; padding: 6px; background: #142537; border: var(--border-w) solid var(--border); box-shadow: 0 0 8px rgba(138,207,255,.22); max-height: 220px; overflow-y: auto; }
+.model-menu { position: absolute; top: calc(100% + 4px); inset-inline: 0; z-index: 8; display: grid; gap: 4px; padding: 6px; background: #142537; border: var(--border-w) solid var(--border); box-shadow: 0 0 8px rgba(138,207,255,.22); max-height: 220px; overflow: hidden scroll; }
 .model-menu button { width: 100%; height: 32px; padding: 0 8px; text-align: left; justify-content: flex-start; border-color: transparent; background: var(--surface); }
 .model-menu button:hover, .model-menu button[aria-selected="true"] { border-color: var(--glow); background: var(--surface-raised); color: var(--glow-core); }
 .empty { padding-block: 8px; color: var(--muted); }
@@ -196,11 +210,43 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .field :is(input, select, textarea) { width: 100%; color: var(--text); font-size: 14px; }
 .command-line, .osc-strip, .connection-bar, .terminal, .preview, .slot-editor, .chat-log { border: var(--border-w) solid var(--line); padding: 12px; background: rgba(9,15,24,.68); overflow-wrap: anywhere; }
 .command-line { display: block; color: var(--glow-core); font-size: 13px; }
-.terminal { flex: 1; min-height: 200px; max-height: none; overflow: auto; color: var(--glow-core); }
-.osc-strip { font-size: 12px; }
-.chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow-y: auto; }
+.terminal {
+  position: relative; flex: 1; min-width: 0; min-height: 200px; max-height: none;
+  overflow: hidden scroll; background: #070c14; color: var(--glow-core);
+  font: 14px/20px var(--mono); font-variant-ligatures: none; direction: ltr;
+}
+.terminal-content { position: relative; }
+.terminal-metric { position: absolute; width: 1ch; height: 1lh; pointer-events: none; }
+.terminal-row { height: 20px; white-space: pre; unicode-bidi: bidi-override; }
+.terminal-wide { display: inline-block; width: 2ch; vertical-align: top; }
+.terminal-cursor {
+  position: absolute; inset: 0 auto auto 0; height: 20px; width: 1ch; border: 1px solid var(--glow);
+  pointer-events: none;
+}
+.terminal:focus-within { border-color: var(--glow-core); box-shadow: inset 0 0 8px rgba(138,207,255,.32); }
+.terminal:focus-within .terminal-cursor { background: rgba(138,207,255,.33); }
+.terminal-ime-anchor { position: absolute; pointer-events: none; }
+.terminal-ime {
+  position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px;
+  padding: 0; border: 0; opacity: 0; overflow: hidden; pointer-events: none;
+}
+.terminal-preedit { position: absolute; white-space: pre; background: var(--bg); text-decoration: underline; }
+.terminal-hint { visibility: hidden; white-space: nowrap; }
+:has(> .terminal[data-writable="true"]:not(:focus-within)) > .statusbar .terminal-hint { visibility: visible; }
+.osc-strip { padding: 4px 12px; font-size: 12px; }
+.osc-strip summary { cursor: pointer; }
+.osc-strip pre { max-height: 7em; margin: 4px 0 0; overflow: hidden scroll; white-space: pre-wrap; }
+.chat-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; overflow: hidden scroll; }
 .chat-panel { display: flex; flex-direction: column; gap: 8px; }
 .chat-panel > :not(.chat-log) { flex: none; }
+.chat-composer { display: grid; gap: 4px; }
+.chat-composer textarea {
+  min-height: calc(2lh + 16px + 2 * var(--border-w));
+  max-height: calc(5lh + 16px + 2 * var(--border-w));
+  resize: none;
+}
+.chat-composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.chat-composer-bar button { padding: 2px 6px; }
 .briefing-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .briefing-gallery figure { margin: 0; min-width: 0; border: 1px solid var(--line); background: var(--surface); }
 .briefing-gallery button { width: 100%; text-align: left; text-overflow: ellipsis; overflow: hidden; }
@@ -234,7 +280,7 @@ main, .layout > *, .overview-grid > *, .profile-top > * { min-width: 0; }
 .message-artifacts button.artifact-link { width: fit-content; height: auto; min-height: 32px; white-space: normal; line-height: 1.4; text-align: left; }
 .artifact-path { overflow-wrap: anywhere; }
 .diff-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.diff-view { max-height: 58dvh; overflow: auto; border: 1px solid var(--line); background: var(--surface); container-type: inline-size; }
+.diff-view { max-height: 58dvh; overflow: scroll; border: 1px solid var(--line); background: var(--surface); container-type: inline-size; }
 .diff-lines { width: max-content; min-width: 100%; }
 .diff-row { display: grid; grid-template-columns: 44px 44px 20px minmax(0, 1fr); align-items: center; min-height: 24px; height: 24px; padding: 0 8px; font: 12px var(--mono); line-height: 24px; }
 .diff-lines > .diff-row, .diff-head { margin-inline: 1px; }
@@ -316,8 +362,9 @@ dialog .notice { position: static; margin: 0 12px 12px; }
 .secretary-slot { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; }
 .secretary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--surface-raised); }
 .secretary-toggle .sprite { width: 24px; height: 24px; }
+textarea { overflow: hidden scroll; }
 dialog {
-  width: min(576px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
+  width: min(576px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden scroll;
   color: var(--text); background: rgba(16,29,43,.94); border: var(--border-w) solid var(--border);
   padding: 16px; box-shadow: 0 0 3px rgba(138,207,255,.36);
 }
@@ -331,18 +378,20 @@ dialog#secretary-panel[open] {
 .secretary-panel::backdrop { background: rgba(9,15,24,.48); }
 .secretary-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .secretary-content > :not(.chat-log):not(.secretary-cli) { flex: none; }
+.secretary-settings { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: end; }
+.secretary-settings button { width: 64px; }
 .secretary-cli { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.secretary-cli > :not(.terminal) { flex: none; }
 .secretary-cli .terminal { min-height: 0; }
 .secretary-feedback:empty { display: none; }
 .secretary-queries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .secretary-queries button { width: 100%; height: 32px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .secretary-panel .panel-title, #modal-form > .panel-title { justify-content: space-between; }
-.secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
-.secretary-content .input-line > * { height: 32px; }
+.secretary-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
 #modal.danger, #modal.danger #modal-submit { border-color: #FF9CA5; }
 #modal.danger #modal-submit { color: #FF9CA5; }
 #modal-content { display: grid; gap: 12px; }
-.preview { max-height: 45vh; overflow: auto; }
+.preview { max-height: 45vh; overflow: hidden scroll; }
 .icon-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
 .icon-slots { display: flex; flex-wrap: wrap; gap: 8px; }
 .icon-slots .icon-choice { width: auto; min-width: 68px; }
@@ -390,44 +439,54 @@ dialog#secretary-panel[open] {
 :root[data-motion=reduce] .light-layer { display: none; }
 @media (width >= 720px) {
   html, body { height: 100dvh; overflow: hidden; }
-  html { scrollbar-gutter: auto; }
   body { display: flex; flex-direction: column; }
   .masthead { flex: none; position: static; }
   #workspace.shell { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
-  .sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden scroll; }
   .sidebar-heading, .navigation, .team-nav > .panel-title, .sidebar-footer, .summary { flex: none; }
   .team-nav { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .team-tree { flex: 1; min-height: 0; align-content: start; overflow-y: auto; }
-  #screen { height: 100%; min-height: 0; overflow-y: auto; }
+  .team-tree { flex: 1; min-height: 0; align-content: start; overflow: hidden scroll; }
+  #screen { height: 100%; min-height: 0; overflow: hidden scroll; }
   #screen[data-tab="party"] { display: flex; flex-direction: column; overflow: hidden; }
   #screen[data-tab="party"] > .page-title { flex: none; }
   .party-layout {
     flex: 1; min-height: 0; margin: 16px 24px 24px; align-items: stretch; overflow: hidden;
     grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
   }
-  .party-roster { min-height: 0; align-content: start; overflow-y: auto; }
+  .party-roster { min-height: 0; align-content: start; overflow: hidden scroll; }
   .party-detail { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
   .party-detail > :not(.chat-panel):not(.terminal) { flex: none; }
-  .party-detail:not(.body-chat-detail):not(:has(> .terminal)) { overflow-y: auto; }
-  .chat-panel, .chat-panel .chat-log, .party-detail > .terminal { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+  .party-detail:not(.body-chat-detail) { overflow: hidden scroll; }
+  .chat-panel, .chat-panel .chat-log { flex: 1; min-height: 0; max-height: none; }
+  .party-detail > .terminal { min-height: 120px; }
 }
 @media (width < 1100px) {
   .shell { grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); }
   .layout, .party-layout, .overview-grid {
     grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; overflow: visible;
   }
-  #screen[data-tab="party"] { overflow-y: auto; }
+  #screen[data-tab="party"] { overflow: hidden scroll; }
   .party-roster, .layout > :first-child { order: 2; overflow: visible; }
   .party-detail, .layout > :nth-child(2) {
     order: 1; height: auto; min-height: calc(100dvh - 144px); display: flex; flex-direction: column; overflow: visible;
   }
   .body-chat-detail .chat-panel, .body-chat-detail .chat-panel .chat-log, .party-detail > .terminal {
-    flex: 1; min-height: 280px; max-height: none; overflow-y: auto;
+    flex: 1; min-height: 280px; max-height: none;
   }
 }
 @media (max-width: 900px) {
   .guide-grid { grid-template-columns: minmax(0, 1fr); }
   .topline { grid-template-columns: 168px minmax(0, 1fr) auto; padding-inline: 16px; }
+}
+@media (max-width: 560px) {
+  dialog#secretary-panel[open] { width: calc(100vw - 24px); height: calc(100dvh - 24px); padding: 12px; }
+  .secretary-content { gap: 8px; }
+  .secretary-settings { grid-template-columns: minmax(0, 1fr) auto; }
+  .secretary-settings .field:first-child { grid-column: 1 / -1; }
+}
+@media (max-height: 480px) {
+  dialog#secretary-panel[open] { overflow: hidden scroll; }
+  .secretary-content { min-height: 360px; }
 }
 @media (width < 720px) {
   .topline { grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 8px 12px; }
@@ -602,6 +661,7 @@ let bodyView = "chat";
 let ptyTarget;
 let ptyAttachment;
 let ptyFailure;
+let ptySnapshotReceived = false;
 let permissionPage = 0;
 let machineActor = "operator";
 const secretarySession = { id: "secretary", status: "running" };
@@ -611,6 +671,12 @@ let secretaryBusy = false;
 let modalHandler;
 let iconEditor;
 const drafts = new Map();
+const composingInputs = new WeakSet();
+const chatEnterModeKey = "gyumu-ui-enter-mode-v1";
+let chatEnterMode = "enter-send";
+try {
+  if (localStorage.getItem(chatEnterModeKey) === "ctrl-enter-send") chatEnterMode = "ctrl-enter-send";
+} catch {}
 const screen = document.querySelector("#screen");
 const notice = document.querySelector("#notice");
 const modal = document.querySelector("#modal");
@@ -855,12 +921,17 @@ async function refreshWorkspace() {
   try {
     const data = await request("/api/workspace");
     if (serial !== refreshSerial) return;
+    if (composingInputs.has(document.activeElement)) {
+      scheduleRefresh();
+      return;
+    }
+    const previousSecretary = state.secretary;
     applyWorkspace(data);
     render(undefined, true);
     if (state.tab === "agents") await loadPersonaNotes(activeAgent(), serial);
     if (secretaryPanel.open && !secretaryBusy) {
-      const select = secretaryPanel.querySelector("#secretary-persona");
-      if (select?.value !== state.secretary.persona_id) renderSecretary();
+      if (previousSecretary.persona_id !== state.secretary.persona_id ||
+          previousSecretary.workdir !== state.secretary.workdir) renderSecretary();
       else updateSecretaryChat();
     }
     refreshDiffComments();
@@ -933,9 +1004,685 @@ function scheduleModelSave(id) {
   }, 500));
 }
 
+const terminalColors = [
+  "#171b25", "#ff647c", "#6ee7a0", "#ffd475", "#79a8ff", "#dd98ff", "#66dcf5", "#d9e6f4",
+  "#687990", "#ffa1ac", "#a1ffc2", "#ffeaa9", "#a6c9ff", "#f2bcff", "#a0f1ff", "#ffffff"
+];
+const terminalDefaultStyle = Object.freeze({});
+const terminalBlank = Object.freeze({ text: " ", width: 1, style: terminalDefaultStyle });
+const terminalContinuation = Object.freeze({ text: "", width: 0 });
+const terminalMarks = /^\p{M}$/u;
+const terminalLineArt = {
+  j: "┘", k: "┐", l: "┌", m: "└", n: "┼", q: "─", t: "├", u: "┤", v: "┴", w: "┬", x: "│",
+  "_": " ", "\x60": "◆", a: "▒", b: "␉", c: "␌", d: "␍", e: "␊", f: "°", g: "±", h: "␤", i: "␋",
+  o: "⎺", p: "⎻", r: "⎼", s: "⎽", y: "≤", z: "≥", "{": "π", "|": "≠", "}": "£", "~": "·"
+};
+
+function terminalWidth(char) {
+  const code = char.codePointAt(0);
+  if (terminalMarks.test(char) || code === 0x200d || (code >= 0x1f3fb && code <= 0x1f3ff)) return 0;
+  return (
+    (code >= 0x1100 && code <= 0x115f) || code === 0x2329 || code === 0x232a ||
+    (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+    (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe10 && code <= 0xfe19) || (code >= 0xfe30 && code <= 0xfe6f) ||
+    (code >= 0xff01 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x20000 && code <= 0x3fffd)
+  ) ? 2 : 1;
+}
+
+function terminalColor(index) {
+  if (!Number.isInteger(index) || index < 0 || index > 255) return undefined;
+  if (index < 16) return terminalColors[index];
+  if (index >= 232) {
+    const gray = 8 + (index - 232) * 10;
+    return "rgb(" + [gray, gray, gray].join(",") + ")";
+  }
+  const cube = [0, 95, 135, 175, 215, 255];
+  const value = index - 16;
+  return "rgb(" + [cube[Math.floor(value / 36)], cube[Math.floor(value / 6) % 6], cube[value % 6]].join(",") + ")";
+}
+
+class TerminalScreen {
+  constructor(cols = 100, rows = 28, reply = () => {}) {
+    this.cols = cols;
+    this.rows = rows;
+    this.reply = reply;
+    this.reset();
+  }
+
+  reset() {
+    this.style = terminalDefaultStyle;
+    this.history = [];
+    this.primary = this.newBuffer();
+    this.alternate = null;
+    this.useAlternate = false;
+    this.cursorVisible = true;
+    this.applicationCursor = false;
+    this.bracketedPaste = false;
+    this.origin = false;
+    this.autoWrap = true;
+    this.insertMode = false;
+    this.charsets = ["B", "B"];
+    this.charset = 0;
+    this.parser = "text";
+    this.parameters = "";
+    this.title = "";
+    this.titleText = "";
+    this.pendingSurrogate = "";
+    this.tabs = new Set();
+    this.addDefaultTabs(0, this.cols);
+  }
+
+  get buffer() { return this.useAlternate ? this.alternate : this.primary; }
+
+  blank() {
+    return this.style === terminalDefaultStyle ? terminalBlank : { text: " ", width: 1, style: this.style };
+  }
+
+  newLine() {
+    return { cells: Array(this.cols).fill(this.blank()), version: 0 };
+  }
+
+  newBuffer() {
+    return {
+      lines: Array.from({ length: this.rows }, () => this.newLine()),
+      x: 0, y: 0, top: 0, bottom: this.rows - 1, wrap: false, saved: null
+    };
+  }
+
+  addDefaultTabs(start, end) {
+    for (let x = Math.max(8, Math.ceil(start / 8) * 8); x < end; x += 8) this.tabs.add(x);
+  }
+
+  remember(lines) {
+    this.history.push(...lines);
+    if (this.history.length > 1000) this.history.splice(0, this.history.length - 1000);
+  }
+
+  resize(cols, rows) {
+    if (cols === this.cols && rows === this.rows) return;
+    const oldCols = this.cols;
+    this.cols = cols;
+    this.rows = rows;
+    this.addDefaultTabs(oldCols, cols);
+    for (const x of this.tabs) if (x >= cols) this.tabs.delete(x);
+    for (const buffer of [this.primary, this.alternate]) {
+      if (!buffer) continue;
+      const { lines } = buffer;
+      if (lines.length > rows) {
+        const removeTop = Math.max(0, buffer.y - rows + 1);
+        const removed = lines.splice(0, removeTop);
+        if (buffer === this.primary) this.remember(removed);
+        buffer.y -= removeTop;
+        lines.length = rows;
+      } else if (lines.length < rows && buffer === this.primary) {
+        const restored = this.history.splice(Math.max(0, this.history.length - (rows - lines.length)));
+        lines.unshift(...restored);
+        buffer.y += restored.length;
+      }
+      while (lines.length < rows) lines.push(this.newLine());
+      for (const line of lines) {
+        if (line.cells.length === cols) continue;
+        if (line.cells.length > cols) line.cells.length = cols;
+        else line.cells.push(...Array(cols - line.cells.length).fill(terminalBlank));
+        this.fixWide(line);
+        line.version++;
+      }
+      buffer.x = Math.min(buffer.x, cols - 1);
+      buffer.top = 0;
+      buffer.bottom = rows - 1;
+      buffer.wrap = false;
+    }
+  }
+
+  fixWide(line) {
+    const cells = line.cells;
+    for (let x = 0; x < cells.length; x++) {
+      const { width } = cells[x];
+      if ((width === 2 && cells[x + 1]?.width !== 0) || (width === 0 && cells[x - 1]?.width !== 2)) {
+        cells[x] = this.blank();
+      }
+    }
+  }
+
+  clearWide(line, x) {
+    const cells = line.cells;
+    if (cells[x]?.width === 0) cells[x - 1] = this.blank();
+    if (cells[x]?.width === 2) cells[x + 1] = this.blank();
+  }
+
+  erase(line, start, end) {
+    if (start >= end) return;
+    this.clearWide(line, start);
+    this.clearWide(line, end - 1);
+    line.cells.fill(this.blank(), start, end);
+    line.version++;
+  }
+
+  shiftCells(count, insert) {
+    const { lines, x, y } = this.buffer;
+    const line = lines[y];
+    count = Math.min(count, this.cols - x);
+    if (line.cells[x].width === 0) {
+      this.clearWide(line, x);
+      line.cells[x] = this.blank();
+    }
+    const blanks = Array(count).fill(this.blank());
+    if (insert) {
+      line.cells.splice(x, 0, ...blanks);
+      line.cells.length = this.cols;
+    } else {
+      line.cells.splice(x, count);
+      line.cells.push(...blanks);
+    }
+    this.fixWide(line);
+    line.version++;
+  }
+
+  scroll(top, bottom, count, up, save = false) {
+    const { lines } = this.buffer;
+    count = Math.min(count, bottom - top + 1);
+    const blanks = Array.from({ length: count }, () => this.newLine());
+    if (up) {
+      const removed = lines.splice(top, count);
+      lines.splice(bottom + 1 - count, 0, ...blanks);
+      if (save && !this.useAlternate && top === 0 && bottom === this.rows - 1) this.remember(removed);
+    } else {
+      lines.splice(bottom + 1 - count, count);
+      lines.splice(top, 0, ...blanks);
+    }
+  }
+
+  index(up = false) {
+    const b = this.buffer;
+    b.wrap = false;
+    if (!up && b.y === b.bottom) this.scroll(b.top, b.bottom, 1, true, true);
+    else if (up && b.y === b.top) this.scroll(b.top, b.bottom, 1, false);
+    else b.y = Math.max(0, Math.min(this.rows - 1, b.y + (up ? -1 : 1)));
+  }
+
+  put(char) {
+    const b = this.buffer;
+    let line = b.lines[b.y];
+    let width = terminalWidth(char);
+    let previous = b.wrap ? b.x : b.x - 1;
+    if (line.cells[previous]?.width === 0) previous--;
+    const left = line.cells[previous];
+    if (!width || left?.text.endsWith("\u200d")) {
+      if (left && left !== terminalBlank) {
+        line.cells[previous] = { ...left, text: left.text + char };
+        line.version++;
+      }
+      return;
+    }
+    if (width > this.cols) {
+      char = "\ufffd";
+      width = 1;
+    }
+    if (b.wrap || b.x + width > this.cols) {
+      if (this.autoWrap) {
+        b.x = 0;
+        this.index();
+        line = b.lines[b.y];
+      } else if (width > 1) {
+        return;
+      }
+    }
+    if (this.insertMode) this.shiftCells(width, true);
+    this.clearWide(line, b.x);
+    if (width === 2) this.clearWide(line, b.x + 1);
+    line.cells[b.x] = { text: char, width, style: this.style };
+    if (width === 2) line.cells[b.x + 1] = terminalContinuation;
+    line.version++;
+    b.wrap = this.autoWrap && b.x + width === this.cols;
+    b.x = Math.min(this.cols - 1, b.x + width);
+  }
+
+  move(x, y, top = 0, bottom = this.rows - 1) {
+    const b = this.buffer;
+    b.x = Math.max(0, Math.min(this.cols - 1, x));
+    b.y = Math.max(top, Math.min(bottom, y));
+    b.wrap = false;
+  }
+
+  home(x = 0, y = 0) {
+    const b = this.buffer;
+    if (this.origin) this.move(x, y + b.top, b.top, b.bottom);
+    else this.move(x, y);
+  }
+
+  save() {
+    const b = this.buffer;
+    b.saved = {
+      x: b.x, y: b.y, style: this.style, origin: this.origin, wrap: b.wrap,
+      charsets: this.charsets.slice(), charset: this.charset
+    };
+  }
+
+  restore() {
+    const b = this.buffer;
+    if (!b.saved) return;
+    const { x, y, style, origin, wrap, charsets, charset } = b.saved;
+    this.style = style;
+    this.origin = origin;
+    this.charsets = charsets.slice();
+    this.charset = charset;
+    this.move(x, y);
+    b.wrap = wrap && b.x === this.cols - 1;
+  }
+
+  eraseDisplay(mode) {
+    const { lines, x, y } = this.buffer;
+    if (mode === 3) {
+      if (!this.useAlternate) this.history.length = 0;
+    } else if (mode === 2) {
+      for (const line of lines) this.erase(line, 0, this.cols);
+    } else if (mode === 0 || mode === 1) {
+      const before = mode === 1;
+      this.erase(lines[y], before ? 0 : x, before ? x + 1 : this.cols);
+      for (let row = before ? 0 : y + 1; row < (before ? y : this.rows); row++) {
+        this.erase(lines[row], 0, this.cols);
+      }
+    }
+  }
+
+  sgr(raw) {
+    const fields = raw.split(";");
+    for (let index = 0; index < fields.length; index++) {
+      const [param, ...sub] = fields[index].split(":");
+      const code = Number(param);
+      const style = { ...this.style };
+      if (code === 0) {
+        this.style = terminalDefaultStyle;
+        continue;
+      }
+      if (code === 1) style.bold = true;
+      if (code === 2) style.dim = true;
+      if (code === 3) style.italic = true;
+      if (code === 4) style.underline = true;
+      if (code === 7) style.inverse = true;
+      if (code === 22) { delete style.bold; delete style.dim; }
+      if (code === 23) delete style.italic;
+      if (code === 24) delete style.underline;
+      if (code === 27) delete style.inverse;
+      if (code >= 30 && code <= 37) style.fg = terminalColors[code - 30];
+      if (code >= 40 && code <= 47) style.bg = terminalColors[code - 40];
+      if (code >= 90 && code <= 97) style.fg = terminalColors[code - 82];
+      if (code >= 100 && code <= 107) style.bg = terminalColors[code - 92];
+      if (code === 39) delete style.fg;
+      if (code === 49) delete style.bg;
+      if (code === 38 || code === 48) {
+        const mode = Number(sub.length ? sub[0] : fields[++index]);
+        const count = mode === 2 ? 3 : mode === 5 ? 1 : 0;
+        const parts = sub.length ? sub.slice(-count) : fields.slice(index + 1, index + 1 + count);
+        index += sub.length ? 0 : count;
+        const numbers = parts.map(value => value === "" ? NaN : Number(value));
+        if (count && numbers.length === count && numbers.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {
+          style[code === 38 ? "fg" : "bg"] = mode === 5 ? terminalColor(numbers[0]) : "rgb(" + numbers.join(",") + ")";
+        }
+      }
+      this.style = Object.keys(style).length ? style : terminalDefaultStyle;
+    }
+  }
+
+  modes(params, enable, privateMode) {
+    for (const mode of params) {
+      if (!privateMode) {
+        if (mode === 4) this.insertMode = enable;
+        continue;
+      }
+      if (mode === 1) this.applicationCursor = enable;
+      if (mode === 6) { this.origin = enable; this.home(); }
+      if (mode === 7) { this.autoWrap = enable; this.buffer.wrap = false; }
+      if (mode === 25) this.cursorVisible = enable;
+      if (mode === 2004) this.bracketedPaste = enable;
+      if (mode === 1048) enable ? this.save() : this.restore();
+      if (mode !== 47 && mode !== 1047 && mode !== 1049) continue;
+      if (enable && !this.useAlternate) {
+        if (mode === 1049) {
+          this.save();
+          this.alternate = this.newBuffer();
+        }
+        this.alternate ??= this.newBuffer();
+        this.useAlternate = true;
+      } else if (!enable && this.useAlternate) {
+        this.useAlternate = false;
+        if (mode === 1049) this.restore();
+        if (mode !== 47) this.alternate = null;
+      }
+    }
+  }
+
+  csi(final, raw) {
+    const prefix = /^[?<=>]/.test(raw) ? raw[0] : "";
+    if (prefix) raw = raw.slice(1);
+    if (!/^[0-9;:]*$/.test(raw)) return;
+    const params = raw.split(";").map(Number);
+    const n = params[0] || 1;
+    const b = this.buffer;
+    const { x, y, top, bottom, lines } = b;
+    const inMargins = y >= top && y <= bottom;
+    const moveRow = (column, row) => this.move(column, row, inMargins ? top : 0, inMargins ? bottom : this.rows - 1);
+    if ((final === "h" || final === "l") && (!prefix || prefix === "?")) {
+      this.modes(params, final === "h", prefix === "?");
+      return;
+    }
+    if (final === "n" && (!prefix || prefix === "?")) {
+      if (n === 5 && !prefix) this.reply("\x1b[0n");
+      if (n === 6) this.reply("\x1b[" + prefix + (y + 1 - (this.origin ? top : 0)) + ";" + (x + 1) + "R");
+      return;
+    }
+    if (final === "c" && !params[0]) {
+      if (!prefix) this.reply("\x1b[?1;2c");
+      if (prefix === ">") this.reply("\x1b[>0;0;0c");
+      return;
+    }
+    if (prefix) return;
+    switch (final) {
+      case "A": moveRow(x, y - n); break;
+      case "B": case "e": moveRow(x, y + n); break;
+      case "C": case "a": this.move(x + n, y); break;
+      case "D": this.move(x - n, y); break;
+      case "E": moveRow(0, y + n); break;
+      case "F": moveRow(0, y - n); break;
+      case "G": case "\x60": this.move(n - 1, y); break;
+      case "H": case "f": this.home((params[1] || 1) - 1, n - 1); break;
+      case "d": this.home(x, n - 1); break;
+      case "s": this.save(); break;
+      case "u": if (!raw) this.restore(); break;
+      case "J": b.wrap = false; this.eraseDisplay(params[0]); break;
+      case "K":
+        b.wrap = false;
+        if (params[0] <= 2) this.erase(lines[y], params[0] === 0 ? x : 0, params[0] === 1 ? x + 1 : this.cols);
+        break;
+      case "L": case "M":
+        b.wrap = false;
+        if (y >= top && y <= bottom) this.scroll(y, bottom, n, final === "M");
+        break;
+      case "@": case "P": b.wrap = false; this.shiftCells(n, final === "@"); break;
+      case "X": b.wrap = false; this.erase(lines[y], x, Math.min(x + n, this.cols)); break;
+      case "S": case "T": this.scroll(top, bottom, n, final === "S", true); break;
+      case "r": {
+        const end = Math.min(params[1] || this.rows, this.rows) - 1;
+        if (n - 1 < end || (this.rows === 1 && n === 1)) {
+          b.top = n - 1;
+          b.bottom = end;
+          this.home();
+        }
+        break;
+      }
+      case "m": this.sgr(raw); break;
+      case "g":
+        if (params[0] === 3) this.tabs.clear();
+        else if (params[0] === 0) this.tabs.delete(x);
+        break;
+    }
+  }
+
+  control(char) {
+    const { x, y } = this.buffer;
+    switch (char) {
+      case "\r": this.move(0, y); break;
+      case "\n": case "\v": case "\f": case "\u0084": this.index(); break;
+      case "\u0085": this.move(0, y); this.index(); break;
+      case "\u008d": this.index(true); break;
+      case "\b": this.move(x - 1, y); break;
+      case "\x0e": this.charset = 1; break;
+      case "\x0f": this.charset = 0; break;
+      case "\t": {
+        let next = x + 1;
+        while (next < this.cols - 1 && !this.tabs.has(next)) next++;
+        this.move(next, y);
+        break;
+      }
+    }
+  }
+
+  feed(text) {
+    text = this.pendingSurrogate + text;
+    this.pendingSurrogate = "";
+    const pending = /[\uD800-\uDBFF]$/.test(text) ? text.slice(-1) : "";
+    if (pending) text = text.slice(0, -1);
+    for (const char of text) {
+      const code = char.codePointAt(0);
+      if (this.parser === "string" || this.parser === "stringEscape") {
+        const escaped = this.parser === "stringEscape";
+        if (this.osc && escaped && ![0x5c, 0x9c, 7, 0x18, 0x1a].includes(code)) {
+          this.parser = "escape";
+        } else {
+          if (code === 0x18 || code === 0x1a) this.parser = "text";
+          else if (code === 0x9c || (this.osc && code === 7) || (escaped && char === "\\")) {
+            if (this.osc && /^[02];/.test(this.titleText)) this.title = this.titleText.slice(2);
+            this.parser = "text";
+          } else {
+            if (this.osc && code >= 32 && code !== 127 && this.titleText.length < 1024) this.titleText += char;
+            this.parser = code === 27 && (this.osc || !escaped) ? "stringEscape" : "string";
+          }
+          continue;
+        }
+      }
+      if (code === 27) { this.parser = "escape"; continue; }
+      if (code === 0x18 || code === 0x1a) { this.parser = "text"; continue; }
+      if (code === 0x9b || (this.parser === "escape" && char === "[")) {
+        this.parser = "csi";
+        this.parameters = "";
+        continue;
+      }
+      if ([0x90, 0x98, 0x9d, 0x9e, 0x9f].includes(code) ||
+          (this.parser === "escape" && "]PX^_".includes(char))) {
+        this.parser = "string";
+        this.osc = code === 0x9d || char === "]";
+        this.titleText = "";
+        continue;
+      }
+      if (code < 32 || (code >= 127 && code < 160)) { this.control(char); continue; }
+      switch (this.parser) {
+        case "text":
+          this.put(this.charsets[this.charset] === "0" && Object.hasOwn(terminalLineArt, char) ? terminalLineArt[char] : char);
+          break;
+        case "escape":
+          this.parser = code <= 0x2f ? "intermediate" : "text";
+          if (char === "(" || char === ")") this.parser = "charset" + Number(char === ")");
+          if (char === "7") this.save();
+          if (char === "8") this.restore();
+          if (char === "D") this.index();
+          if (char === "E") { this.move(0, this.buffer.y); this.index(); }
+          if (char === "M") this.index(true);
+          if (char === "H") this.tabs.add(this.buffer.x);
+          if (char === "c") this.reset();
+          break;
+        case "charset0": case "charset1":
+          if (code >= 0x30) {
+            this.charsets[Number(this.parser.at(-1))] = char;
+            this.parser = "text";
+          }
+          break;
+        case "intermediate":
+          if (code >= 0x30) this.parser = "text";
+          break;
+        case "csi": case "csiDiscard":
+          if (code >= 0x40 && code <= 0x7e) {
+            if (this.parser === "csi") this.csi(char, this.parameters);
+            this.parser = "text";
+          } else if (this.parameters.length < 256 && this.parser === "csi") {
+            this.parameters += char;
+          } else this.parser = "csiDiscard";
+          break;
+      }
+    }
+    this.pendingSurrogate = pending;
+  }
+}
+
 function terminalBuffer(target) {
-  if (!terminals.has(target)) terminals.set(target, { output: "", osc: [] });
+  if (!terminals.has(target)) terminals.set(target, { screen: new TerminalScreen(), osc: [] });
   return terminals.get(target);
+}
+
+const terminalViews = new WeakMap();
+const terminalObserver = new ResizeObserver(resizePTY);
+let terminalFrame = 0;
+let observedTerminal;
+
+function activeTerminal() {
+  return (secretaryCliVisible() ? secretaryPanel : screen).querySelector(".terminal");
+}
+
+function mountTerminal(root, previous) {
+  const placeholder = root.querySelector(".terminal");
+  if (placeholder && previous?.dataset.target === placeholder.dataset.target) {
+    const oscStrip = previous.nextElementSibling;
+    updateOscStrip(previous, terminalBuffer(previous.dataset.target).osc);
+    previous.dataset.writable = placeholder.dataset.writable;
+    previous.querySelector(".terminal-ime").readOnly = placeholder.querySelector(".terminal-ime").readOnly;
+    placeholder.nextElementSibling.replaceWith(oscStrip);
+    placeholder.replaceWith(previous);
+  }
+  scheduleTerminalPaint();
+}
+
+function scheduleTerminalPaint() {
+  if (terminalFrame) return;
+  terminalFrame = requestAnimationFrame(() => {
+    terminalFrame = 0;
+    const element = activeTerminal();
+    if (observedTerminal !== element) {
+      if (observedTerminal) terminalObserver.unobserve(observedTerminal);
+      observedTerminal = element;
+      if (element) terminalObserver.observe(element);
+    }
+    if (!element) return;
+    paintTerminal(element, terminalBuffer(element.dataset.target).screen);
+  });
+}
+
+function paintTerminal(element, terminal) {
+  let view = terminalViews.get(element);
+  if (!view) {
+    view = {
+      rows: element.querySelector(".terminal-rows"),
+      cursor: element.querySelector(".terminal-cursor"),
+      inputAnchor: element.querySelector(".terminal-ime-anchor"),
+      nodes: new WeakMap(),
+      lines: []
+    };
+    terminalViews.set(element, view);
+  }
+  const lines = terminal.useAlternate ? terminal.buffer.lines : [...terminal.history, ...terminal.buffer.lines];
+  const atEnd = view.terminal !== terminal || view.alternate !== terminal.useAlternate ||
+    element.scrollHeight - element.scrollTop - element.clientHeight < 4;
+  const height = parseFloat(getComputedStyle(element).lineHeight);
+  const scrollTop = element.scrollTop;
+  const first = Math.floor(scrollTop / height);
+  const anchor = view.lines[first];
+  if (view.lines.length !== lines.length || lines.some((line, index) => line !== view.lines[index])) {
+    const present = new Set(lines);
+    for (const line of view.lines) {
+      if (!present.has(line)) view.nodes.get(line).node.remove();
+    }
+  }
+  let sibling = view.rows.firstChild;
+  for (const line of lines) {
+    let cached = view.nodes.get(line);
+    if (!cached) {
+      const node = document.createElement("div");
+      node.className = "terminal-row";
+      cached = { node, version: -1 };
+      view.nodes.set(line, cached);
+    }
+    if (cached.version !== line.version) {
+      paintTerminalRow(cached.node, line.cells);
+      cached.version = line.version;
+    }
+    if (cached.node === sibling) sibling = sibling.nextSibling;
+    else view.rows.insertBefore(cached.node, sibling);
+  }
+  view.cursor.hidden = !terminal.cursorVisible;
+  view.inputAnchor.style.left = terminal.buffer.x + "ch";
+  view.inputAnchor.style.top = (lines.length - terminal.rows + terminal.buffer.y) * height + "px";
+  element.title = terminal.title;
+  if (atEnd) element.scrollTop = element.scrollHeight;
+  else if (anchor) {
+    const index = lines.indexOf(anchor);
+    element.scrollTop = index < 0 ? 0 : Math.max(0, scrollTop + (index - first) * height);
+  }
+  view.terminal = terminal;
+  view.lines = lines.slice();
+  view.alternate = terminal.useAlternate;
+}
+
+function paintTerminalRow(row, cells) {
+  let end = cells.length;
+  while (end > 0 && cells[end - 1].text === " " && cells[end - 1].style === terminalDefaultStyle) end--;
+  const content = document.createDocumentFragment();
+  for (let x = 0; x < end;) {
+    const { text, width, style } = cells[x++];
+    if (!width) continue;
+    let run = text;
+    if (width === 1) {
+      while (x < end && cells[x].width === 1 && cells[x].style === style) run += cells[x++].text;
+    }
+    if (width === 1 && style === terminalDefaultStyle) {
+      content.append(run);
+      continue;
+    }
+    const span = document.createElement("span");
+    if (width === 2) span.className = "terminal-wide";
+    const foreground = style.inverse ? style.bg || "#070c14" : style.fg;
+    const background = style.inverse ? style.fg || "var(--glow-core)" : style.bg;
+    if (background) span.style.backgroundColor = background;
+    if (style.dim) {
+      span.style.color = "color-mix(in srgb, " + (foreground || "var(--glow-core)") +
+        " 65%, " + (background || "#070c14") + ")";
+    } else if (foreground) span.style.color = foreground;
+    if (style.bold) span.style.fontWeight = "bold";
+    if (style.italic) span.style.fontStyle = "italic";
+    if (style.underline) span.style.textDecoration = "underline";
+    span.textContent = run;
+    content.append(span);
+  }
+  row.replaceChildren(content);
+}
+
+const terminalKeys = {
+  Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b",
+  PageUp: "\x1b[5~", PageDown: "\x1b[6~", Insert: "\x1b[2~", Delete: "\x1b[3~",
+  F1: "\x1bOP", F2: "\x1bOQ", F3: "\x1bOR", F4: "\x1bOS",
+  F5: "\x1b[15~", F6: "\x1b[17~", F7: "\x1b[18~", F8: "\x1b[19~",
+  F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~"
+};
+const terminalCursorKeys = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
+
+function terminalKey(event, terminal) {
+  const { key } = event;
+  if (event.isComposing || event.keyCode === 229 || event.metaKey) return;
+  if (event.ctrlKey && !event.getModifierState("AltGraph")) {
+    const upper = key.toUpperCase();
+    if (/^[A-Z@[\\\]^_]$/.test(upper)) return String.fromCharCode(upper.charCodeAt(0) & 31);
+    if (key === " ") return "\0";
+  }
+  if (Object.hasOwn(terminalCursorKeys, key)) {
+    const modifier = 1 + Number(event.shiftKey) + 2 * Number(event.altKey) + 4 * Number(event.ctrlKey);
+    const prefix = modifier !== 1 ? "\x1b[1;" + modifier : terminal.applicationCursor ? "\x1bO" : "\x1b[";
+    return prefix + terminalCursorKeys[key];
+  }
+  if (key === "Tab" && event.shiftKey) return "\x1b[Z";
+  if (Object.hasOwn(terminalKeys, key)) return terminalKeys[key];
+  if (Array.from(key).length === 1 && (!event.ctrlKey || event.getModifierState("AltGraph"))) {
+    return event.altKey && !event.getModifierState("AltGraph") ? "\x1b" + key : key;
+  }
+}
+
+function terminalCanWrite(element) {
+  return element === activeTerminal() && !element.closest("[inert]") && element.dataset.writable === "true" &&
+    isAttached({ id: element.dataset.target });
+}
+
+function sendTerminalInput(element, data, follow = true) {
+  if (!terminalCanWrite(element) || !sendWS({ type: "pty.input", data })) return false;
+  if (follow) element.scrollTop = element.scrollHeight;
+  return true;
 }
 
 function bodySessionRunning(body) {
@@ -958,6 +1705,7 @@ function syncPTY() {
     body && bodySessionRunning(body) ? body.id : undefined;
   if (target === ptyTarget) return false;
   if (ptyTarget) sendWS({ type: "pty.detach" });
+  ptySnapshotReceived = false;
   ptyTarget = undefined;
   ptyAttachment = undefined;
   ptyFailure = undefined;
@@ -984,22 +1732,26 @@ function updateConnection() {
   if (status) status.textContent = "WS: " + wsStatus;
   const pty = root.querySelector("[data-pty-status]");
   if (pty) pty.textContent = ptyStatus(session);
-  const writable = isAttached(session) && (cli || !activeMachine() || machineAccess(session) === "operate");
-  root.querySelectorAll("#terminal-input, #terminal-form button, #machine-form button")
-    .forEach(input => { input.disabled = !writable; });
+  const terminal = root.querySelector(".terminal");
+  if (terminal) terminal.querySelector(".terminal-ime").readOnly = !terminalCanWrite(terminal);
 }
 
 function resizePTY() {
-  const terminal = (secretaryCliVisible() ? secretaryPanel : screen).querySelector(".terminal");
-  if (!ptyAttachment || ptyAttachment !== ptyTarget || !terminal?.clientWidth) return;
+  const terminal = activeTerminal();
+  if (!ptySnapshotReceived || !isAttached({ id: terminal?.dataset.target }) || !terminal?.clientWidth) return;
   const style = getComputedStyle(terminal);
-  const fontSize = parseFloat(style.fontSize);
   const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
   const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-  const cols = Math.max(1, Math.min(500, Math.floor((terminal.clientWidth - padding) / (fontSize * 0.6))));
-  const rows = Math.max(1, Math.min(300, Math.floor((terminal.clientHeight - vertical) / (parseFloat(style.lineHeight) || fontSize * 1.4))));
+  const cell = terminal.querySelector(".terminal-metric").getBoundingClientRect();
+  if (!cell.width || !cell.height) return;
+  const cols = Math.max(1, Math.min(500, Math.floor((terminal.clientWidth - padding) / cell.width)));
+  const rows = Math.max(1, Math.min(300, Math.floor((terminal.clientHeight - vertical) / cell.height)));
   const size = cols + "x" + rows;
-  if (size !== lastSize && sendWS({ type: "pty.resize", cols, rows })) lastSize = size;
+  if (size !== lastSize && sendWS({ type: "pty.resize", cols, rows })) {
+    lastSize = size;
+    terminalBuffer(ptyTarget).screen.resize(cols, rows);
+    scheduleTerminalPaint();
+  }
 }
 
 function updateLog(log, text) {
@@ -1010,10 +1762,19 @@ function updateLog(log, text) {
   log.scrollTop = atEnd ? log.scrollHeight : top;
 }
 
+function updateOscStrip(terminal, osc) {
+  if (!terminal) return;
+  const strip = terminal.nextElementSibling;
+  strip.querySelector("summary").textContent = oscSummary(osc.length);
+  const log = strip.querySelector("pre");
+  const text = osc.join("\n") || "制御イベントはまだありません。";
+  if (log.textContent !== text) updateLog(log, text);
+}
+
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (writePending) scheduleRefresh();
+    if (writePending || composingInputs.has(document.activeElement)) scheduleRefresh();
     else refreshWorkspace();
   }, 120);
 }
@@ -1052,17 +1813,37 @@ function onSocketMessage(event) {
     case "pty.detached":
       if (target === ptyAttachment) ptyAttachment = undefined;
       if (target === ptyTarget && message.reason === "session_stopped") {
+        ptySnapshotReceived = false;
         terminals.delete(target);
         ptyTarget = undefined;
         scheduleRefresh();
+        scheduleTerminalPaint();
       }
       updateConnection();
       break;
     case "pty.out": {
       if (target !== ptyTarget) break;
       const buffer = terminalBuffer(target);
-      buffer.output = ((message.snapshot ? "" : buffer.output) + message.data).slice(-262144);
-      updateLog((secretaryCliVisible() ? secretaryPanel : screen).querySelector(".terminal"), buffer.output || "端末出力はまだありません。");
+      const sameStream = buffer.streamId === message.stream_id;
+      const end = message.offset + message.data.length;
+      const continues = sameStream && buffer.offset >= message.offset && buffer.offset <= end;
+      const skip = continues ? buffer.offset - message.offset : 0;
+      if (!continues) buffer.screen = sameStream
+        ? new TerminalScreen(buffer.screen.cols, buffer.screen.rows) : new TerminalScreen();
+      buffer.screen.reply = data => {
+        const element = activeTerminal();
+        if (element?.dataset.target === target && (!message.snapshot || continues || !message.offset)) {
+          sendTerminalInput(element, data, false);
+        }
+      };
+      buffer.screen.feed(message.data.slice(skip));
+      buffer.streamId = message.stream_id;
+      buffer.offset = end;
+      if (message.snapshot) {
+        ptySnapshotReceived = true;
+        resizePTY();
+      }
+      scheduleTerminalPaint();
       break;
     }
     case "chat.reply": {
@@ -1094,11 +1875,8 @@ function onSocketMessage(event) {
       const { osc } = terminalBuffer(target);
       osc.push(protocol + "  " + message.payload);
       if (osc.length > 100) osc.shift();
-      if (secretaryCliVisible() && target === secretarySession.id) {
-        updateLog(secretaryPanel.querySelector(".osc-strip pre"), osc.join("\n"));
-      } else if (state.tab === "party" && target === (activeMachine() || activeBody())?.id) {
-        updateLog(screen.querySelector(".osc-strip pre"), osc.join("\n"));
-      }
+      const terminal = (target === secretarySession.id ? secretaryPanel : screen).querySelector(".terminal");
+      if (terminal?.dataset.target === target) updateOscStrip(terminal, osc);
       if (protocol === "7501") scheduleRefresh();
       break;
     }
@@ -1120,6 +1898,7 @@ function connectWS() {
   connection.addEventListener("message", onSocketMessage);
   connection.addEventListener("close", () => {
     wsStatus = "RECONNECTING";
+    ptySnapshotReceived = false;
     ptyTarget = undefined;
     ptyAttachment = undefined;
     ptyFailure = undefined;
@@ -1354,6 +2133,7 @@ function applyLayoutValues(root) {
 
 function render(preferredFocus, preserve = false) {
   const current = document.activeElement;
+  const previousTerminal = screen.querySelector(".terminal");
   const focusData = current instanceof HTMLButtonElement && current.dataset.action ? actionData(current) : null;
   const keepFocus = preserve && screen.contains(current) && current.id;
   const selection = keepFocus && typeof current.selectionStart === "number"
@@ -1369,7 +2149,9 @@ function render(preferredFocus, preserve = false) {
   screen.innerHTML = (state.loaded ? { home: homeScreen, agents: agentsScreen, party: partyScreen, library: libraryScreen, guide: guideScreen }[state.tab]()
     : `<p class="empty">ワークスペースを取得しています。 ${action("retry-workspace", "再取得")}</p>`) +
     (state.loaded && state.tab === "party" ? "" : connectionStatus());
+  mountTerminal(screen, previousTerminal);
   applyLayoutValues(screen);
+  resizeChatComposer(screen.querySelector("#chat-input"));
   screen.scrollTop = renderedTab === state.tab ? scrollTop : 0;
   renderedTab = state.tab;
   screen.querySelectorAll(regions).forEach((node, index) => {
@@ -1548,6 +2330,7 @@ function connectionStatus(team, body, machine) {
     ${team ? `<span>${escape(team.name)}</span>` : ""}
     ${body ? `<span>TTJ ${shortStatus(body)}</span>` : machine ? `<span>プロセス ${machineStatuses[machine.status]}</span>` : ""}
     ${body || machine ? `<span data-pty-status>${ptyStatus(body || machine)}</span>` : ""}
+    ${(machine ? machineAccess(machine) === "operate" : body && bodyView === "pty") ? terminalHint : ""}
   </footer>`;
 }
 
@@ -1556,11 +2339,15 @@ function partyScreen() {
   if (!team) return emptyTeams() + connectionStatus();
   const body = activeBody();
   const machine = activeMachine();
-  return `<div class="page-title"><h1 title="${escape(team.name)}">${escape(team.name)}</h1>
+  return `<div class="page-title team-heading"><h1 title="${escape(team.name)}">${escape(team.name)}</h1>
     <div class="heading-actions">${renameButton("team")}
       ${deleteButton("team", "チーム", state.teams.length <= 1)}
       <select id="team-switch" aria-label="チーム切替">${state.teams.map(item =>
         `<option value="${escape(item.id)}" ${item.id === team.id ? "selected" : ""}>${escape(item.name)}</option>`).join("")}</select>
+    </div>
+    <div class="team-workdir small muted">
+      <span>作業フォルダ</span><code title="${escape(team.effective_workdir)}">${escape(team.effective_workdir)}</code>
+      ${action("edit-team-workdir", "編集", 'aria-label="チームの作業フォルダを編集"')}
     </div>
   </div>
   <div class="layout party-layout">
@@ -1810,18 +2597,65 @@ function chatMessage(entry, body, team) {
   </div>`;
 }
 
+function chatEnterSubmits(event, mode, mac = false) {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) return false;
+  if (mode === "ctrl-enter-send") return (event.ctrlKey && !event.metaKey) || (mac && event.metaKey);
+  return !event.ctrlKey && !event.metaKey;
+}
+
+function nextChatEnterMode(mode) {
+  return mode === "enter-send" ? "ctrl-enter-send" : "enter-send";
+}
+
+const macChatKeyboard = navigator.platform.startsWith("Mac");
+
+function chatEnterLabels() {
+  return chatEnterMode === "enter-send"
+    ? { help: "Enter: 送信 / Shift+Enter: 改行", toggle: "Enterで送信中（切替）" }
+    : { help: `Enter: 改行 / ${macChatKeyboard ? "⌘" : "Ctrl"}+Enter: 送信`, toggle: "Enterで改行中（切替）" };
+}
+
+function toggleChatEnterMode() {
+  chatEnterMode = nextChatEnterMode(chatEnterMode);
+  try { localStorage.setItem(chatEnterModeKey, chatEnterMode); } catch {}
+  const { help, toggle } = chatEnterLabels();
+  for (const bar of document.querySelectorAll(".chat-composer-bar")) {
+    bar.querySelector(".chat-enter-help").textContent = help;
+    bar.querySelector('[data-action="toggle-enter-mode"]').textContent = toggle;
+  }
+}
+
+function resizeChatComposer(field) {
+  if (!field?.clientWidth) return;
+  const scrollTop = field.scrollTop;
+  field.style.height = "auto";
+  field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + "px";
+  field.scrollTop = scrollTop;
+}
+
+function chatComposer(id, label, draft, placeholder = "") {
+  const { help, toggle } = chatEnterLabels();
+  return `<div class="chat-composer">
+    <form id="${id}-form" class="input-line">
+      <textarea id="${id}-input" rows="2" aria-label="${label}" aria-describedby="${id}-enter-help" maxlength="500"${placeholder ? ` placeholder="${placeholder}"` : ""} required>
+${escape(draft)}</textarea>
+      <button type="submit" class="primary">送信</button>
+    </form>
+    <div class="chat-composer-bar small muted">
+      <span id="${id}-enter-help" class="chat-enter-help" aria-live="polite">${help}</span>
+      ${action("toggle-enter-mode", toggle)}
+    </div>
+  </div>`;
+}
+
 function chatPanel(body) {
-  const queued = drafts.get(body.id + "-chat") || "";
   return `<section class="chat-panel" aria-label="チャット">
     <h3>会話履歴</h3>
     <p class="small">送信したメッセージ、提案への選択回答、LLM が OSC 7577 で明示的に送った返信を表示します。通常の端末出力は CLI タブで確認できます。</p>
     <div class="chat-log" id="body-chat-log" role="log" aria-label="指示と最終応答" tabindex="0" data-scroll-end>
       ${body.chat.map(entry => chatMessage(entry, body, activeTeam())).join("")}
     </div>
-    <form id="chat-form" class="input-line">
-      <input id="chat-input" aria-label="割り込み指示" value="${escape(queued)}" maxlength="500" placeholder="例：先に確認手順をまとめて" required>
-      <button type="submit" class="primary">送信</button>
-    </form>
+    ${chatComposer("chat", "割り込み指示", drafts.get(body.id + "-chat") || "", "例：先に確認手順をまとめて")}
   </section>`;
 }
 function activeBriefing(body) {
@@ -1859,16 +2693,32 @@ function briefingPanel(body) {
   </section>`;
 }
 
+const terminalHint = '<span class="terminal-hint">クリックして CLI に直接入力</span>';
+
+function oscSummary(count) {
+  return `OSC 7501 / 7577 バイパス受信ログ（${count}件）`;
+}
+
 function terminalPanel(session, machine = false, writable = true) {
-  const detached = isAttached(session) && writable ? "" : "disabled";
+  const readOnly = writable && isAttached(session) ? "" : "readonly";
   const stopped = machine ? session.status === "stopped" : !bodySessionRunning(session);
+  const { osc } = terminalBuffer(session.id);
   return `${stopped ? '<p class="connection-bar disconnected">セッション停止中</p>' : ""}
-    <pre class="terminal" role="log" aria-label="通常の端末出力" tabindex="0" data-scroll-end>${escape(terminalBuffer(session.id).output || "端末出力はまだありません。")}</pre>
-    <div class="osc-strip"><strong class="small">OSC 7501 / 7577 バイパス受信ログ</strong><pre role="log">${escape(terminalBuffer(session.id).osc.join("\n") || "制御イベントはまだありません。")}</pre></div>
-    <form id="${machine ? "machine-form" : "terminal-form"}" class="input-line">
-      <input id="terminal-input" aria-label="${machine ? "シェル直接入力" : "生入力"}" value="${escape(drafts.get(session.id + "-pty") || "")}" maxlength="500" required ${detached}>
-      <button type="submit" class="primary" ${detached}>送信</button>
-    </form>`;
+    <div class="terminal" role="region" aria-label="端末" data-target="${escape(session.id)}" data-writable="${writable}" data-scroll-end>
+      <div class="terminal-content">
+        <span class="terminal-metric" aria-hidden="true"></span>
+        <div class="terminal-rows"></div>
+        <div class="terminal-ime-anchor">
+          <span class="terminal-cursor" aria-hidden="true" hidden></span>
+          <textarea id="terminal-ime" class="terminal-ime" aria-label="端末への直接入力" autocapitalize="off" autocomplete="off" spellcheck="false" ${readOnly}></textarea>
+          <span class="terminal-preedit" aria-hidden="true" hidden></span>
+        </div>
+      </div>
+    </div>
+    <details class="osc-strip">
+      <summary>${oscSummary(osc.length)}</summary>
+      <pre role="log" tabindex="0">${escape(osc.join("\n") || "制御イベントはまだありません。")}</pre>
+    </details>`;
 }
 
 function machinePanel(machine) {
@@ -1917,15 +2767,19 @@ function machineAccess(machine) {
 }
 
 function renderSecretary() {
+  const previousTerminal = secretaryPanel.querySelector(".terminal");
+  const terminalFocused = previousTerminal?.contains(document.activeElement);
   const personas = state.agents.map(agent =>
     `<option value="${escape(agent.id)}" ${agent.id === state.secretary.persona_id ? "selected" : ""}>${escape(agent.name)}（${escape(agent.id)}）</option>`).join("");
   const currentMissing = !state.agents.some(agent => agent.id === state.secretary.persona_id);
   secretaryPanel.innerHTML = `<div class="window-content secretary-content">
     <div class="panel-title"><h2 id="secretary-title">秘書LLM</h2>${iconAction("secretary-close", "close", "閉じる")}</div>
-    <form class="input-line" id="secretary-persona-form">
-      <label for="secretary-persona">担当エージェント格</label>
-      <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
-      <button type="submit" ${!personas ? "disabled" : ""}>保存</button>
+    <form class="secretary-settings" id="secretary-persona-form">
+      <label class="field">担当エージェント格
+        <select id="secretary-persona">${currentMissing ? `<option value="${escape(state.secretary.persona_id)}" disabled selected>${escape(state.secretary.persona_id)}</option>` : ""}${personas}</select>
+      </label>
+      ${workdirField(state.secretary.workdir, state.secretary.effective_workdir)}
+      <button type="submit">保存</button>
     </form>
     <div class="tabs" role="group" aria-label="秘書との対話">
       ${tabButton("secretary-view", "チャット", secretaryView === "chat", "chat")}
@@ -1933,7 +2787,7 @@ function renderSecretary() {
     </div>
     ${secretaryView === "pty" ? `
       <div class="secretary-cli">${terminalPanel(secretarySession)}
-        <p class="small" data-pty-status>${ptyStatus(secretarySession)}</p>
+        <div class="statusbar"><span data-pty-status>${ptyStatus(secretarySession)}</span>${terminalHint}</div>
       </div>` : `
       ${state.secretary.notes.map(note => `<p class="small muted">${escape(note)}</p>`).join("")}
       <div class="secretary-queries">
@@ -1942,18 +2796,19 @@ function renderSecretary() {
       </div>
       <div class="chat-log" role="log" aria-label="秘書との会話" tabindex="0">${state.secretary.chat.map(entry =>
         chatMessage(entry)).join("")}</div>
-      <form class="input-line" id="secretary-form">
-        <input id="secretary-input" aria-label="質問・介入依頼" value="${escape(secretaryDraft)}" maxlength="500" required>
-        <button type="submit" class="primary">送信</button>
-      </form>`}
+      ${chatComposer("secretary", "質問・介入依頼", secretaryDraft)}`}
     <p class="secretary-feedback small" role="status"></p>
   </div>`;
+  mountTerminal(secretaryPanel, previousTerminal);
+  resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
+  if (terminalFocused) secretaryPanel.querySelector(".terminal-ime")?.focus({ preventScroll: true });
 }
 
 function focusSecretary() {
   const log = secretaryPanel.querySelector(".chat-log, .terminal");
   if (log) log.scrollTop = log.scrollHeight;
-  secretaryPanel.querySelector("#secretary-input, .terminal")?.focus();
+  resizeChatComposer(secretaryPanel.querySelector("#secretary-input"));
+  secretaryPanel.querySelector("#secretary-input, .terminal-ime")?.focus({ preventScroll: true });
 }
 
 function secretaryFeedback(text) {
@@ -2283,6 +3138,12 @@ function textField(label, name, value = "", max = 32, required = true) {
   return `<label class="field">${label}<input name="${name}" value="${escape(value)}" maxlength="${max}" ${required ? "required" : ""}></label>`;
 }
 
+function workdirField(value = "", effective = "") {
+  return `<label class="field">作業フォルダ（空欄で既定）
+    <input name="workdir" value="${escape(value ?? "")}" title="${escape(effective)}" spellcheck="false">
+  </label>`;
+}
+
 function formText(form, name) {
   const input = form.elements.namedItem(name);
   const value = input.value.trim();
@@ -2518,7 +3379,10 @@ async function askSecretary(message, fromInput = false) {
     if (fromInput && secretaryDraft === draft) {
       secretaryDraft = "";
       const input = secretaryPanel.querySelector("#secretary-input");
-      if (input) input.value = "";
+      if (input) {
+        input.value = "";
+        resizeChatComposer(input);
+      }
     }
     updateSecretaryChat();
     scheduleRefresh();
@@ -2653,6 +3517,7 @@ function enterTeam(teamId, id, view = "chat") {
 }
 
 const handlers = {
+  "toggle-enter-mode": toggleChatEnterMode,
   "motion": () => {
     state.reducedMotion = !state.reducedMotion;
     savePreferences();
@@ -2802,7 +3667,7 @@ const handlers = {
     render();
     if (value === "agents") loadPersonaNotes(activeAgent());
   },
-  "add-team": () => openModal("チームを追加", textField("チーム名", "teamName"), "追加", form => {
+  "add-team": () => openModal("チームを追加", textField("チーム名", "teamName") + workdirField(), "追加", form => {
     const name = formText(form, "teamName");
     if (!name) return false;
     if (state.teams.some(team => team.name === name)) {
@@ -2810,8 +3675,13 @@ const handlers = {
       form.elements.teamName.reportValidity();
       return false;
     }
-    return write("/api/teams", "POST", { name }, team => rememberSelection(team.id), name + "を追加しました。");
+    return write("/api/teams", "POST", { name, workdir: form.elements.workdir.value }, team => rememberSelection(team.id), name + "を追加しました。");
   }),
+  "edit-team-workdir": () => {
+    const team = activeTeam();
+    openModal("チームの作業フォルダ", workdirField(team.workdir, team.effective_workdir), "保存", form =>
+      write(teamPath(team.id), "PUT", { workdir: form.elements.workdir.value }, undefined, "作業フォルダを保存しました。"));
+  },
   "delete-team": () => {
     if (state.teams.length <= 1) return;
     const team = activeTeam();
@@ -3276,7 +4146,91 @@ document.addEventListener("visibilitychange", () => {
   syncPTY();
   updateConnection();
 });
-new ResizeObserver(resizePTY).observe(screen);
+
+function terminalHasSelection(element) {
+  const selection = document.getSelection();
+  return selection && !selection.isCollapsed && element.contains(selection.anchorNode);
+}
+
+document.addEventListener("click", event => {
+  const terminal = event.target.closest(".terminal");
+  if (terminal && !terminalHasSelection(terminal)) {
+    terminal.querySelector(".terminal-ime").focus({ preventScroll: true });
+  }
+});
+
+document.addEventListener("pointerdown", event => {
+  const toggle = event.target.closest('[data-action="toggle-enter-mode"]');
+  if (toggle?.closest(".chat-composer").contains(document.activeElement) &&
+      document.activeElement.matches("textarea")) event.preventDefault();
+});
+
+document.addEventListener("keydown", event => {
+  const input = event.target;
+  if (input.matches("#chat-input, #secretary-input")) {
+    if (!composingInputs.has(input) && chatEnterSubmits(event, chatEnterMode, macChatKeyboard)) {
+      event.preventDefault();
+      if (!event.repeat) input.form.requestSubmit();
+    }
+    return;
+  }
+  const terminal = event.target.closest(".terminal");
+  if (!terminal || composingInputs.has(input) || !terminalCanWrite(terminal)) return;
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && (key === "v" || (key === "c" && terminalHasSelection(terminal)))) return;
+  const data = terminalKey(event, terminalBuffer(terminal.dataset.target).screen);
+  if (data !== undefined && sendTerminalInput(terminal, data)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+});
+
+document.addEventListener("paste", event => {
+  const terminal = event.target.closest(".terminal");
+  const text = event.clipboardData?.getData("text");
+  if (!terminal || !text) return;
+  event.preventDefault();
+  const data = text.replace(/\r\n|\n/g, "\r");
+  const { bracketedPaste } = terminalBuffer(terminal.dataset.target).screen;
+  sendTerminalInput(terminal, bracketedPaste ? "\x1b[200~" + data + "\x1b[201~" : data);
+});
+
+document.addEventListener("compositionstart", event => {
+  const input = event.target;
+  if (!input.matches(".terminal-ime, #chat-input, #secretary-input")) return;
+  composingInputs.add(input);
+  if (input.matches(".terminal-ime")) {
+    const terminal = input.closest(".terminal");
+    terminal.scrollTop = terminal.scrollHeight;
+  }
+});
+
+document.addEventListener("compositionupdate", event => {
+  if (!event.target.matches(".terminal-ime")) return;
+  const preedit = event.target.nextElementSibling;
+  preedit.textContent = event.data;
+  preedit.hidden = !event.data;
+});
+
+document.addEventListener("compositionend", event => {
+  const input = event.target;
+  composingInputs.delete(input);
+  if (!input.matches(".terminal-ime")) return;
+  input.nextElementSibling.hidden = true;
+  input.nextElementSibling.textContent = "";
+  input.value = "";
+  if (event.data) sendTerminalInput(input.closest(".terminal"), event.data);
+});
+
+document.addEventListener("input", event => {
+  const input = event.target;
+  if (!input.matches(".terminal-ime") || event.isComposing || composingInputs.has(input)) return;
+  // The compositionend handler sends the committed text.
+  if (input.value && !["insertCompositionText", "insertFromComposition"].includes(event.inputType)) {
+    sendTerminalInput(input.closest(".terminal"), input.value);
+  }
+  input.value = "";
+});
 
 modalForm.addEventListener("submit", async event => {
   event.preventDefault();
@@ -3308,11 +4262,8 @@ document.addEventListener("input", event => {
   if (field === search) renderSearch();
   if (field.id === "slot-text") drafts.set(activeAgent().id + "-" + slotIndex, field.value);
   if (field.id === "chat-input") drafts.set(activeBody().id + "-chat", field.value);
-  if (field.id === "terminal-input") {
-    const session = secretaryPanel.contains(field) ? secretarySession : activeMachine() || activeBody();
-    if (session) drafts.set(session.id + "-pty", field.value);
-  }
   if (field.id === "secretary-input") secretaryDraft = field.value;
+  if (field.matches("#chat-input, #secretary-input")) resizeChatComposer(field);
   if (field.id === "model") {
     const agent = activeAgent();
     modelDrafts.set(agent.id, field.value);
@@ -3320,6 +4271,10 @@ document.addEventListener("input", event => {
     document.querySelector("#execution-command").textContent = command({ ...agent, cli_preview: "", model: field.value });
   }
   if (field.name === "briefingOption") drafts.set(field.closest("[data-briefing]").dataset.briefing + "-option", Number(field.value));
+});
+
+window.addEventListener("resize", () => {
+  document.querySelectorAll("#chat-input, #secretary-input").forEach(resizeChatComposer);
 });
 
 document.addEventListener("change", async event => {
@@ -3375,19 +4330,7 @@ screen.addEventListener("submit", async event => {
     }, "実行権限を保存しました。");
     return;
   }
-  const machine = activeMachine();
   const body = activeBody();
-  if (form.id === "terminal-form" || form.id === "machine-form") {
-    const session = machine || body;
-    const input = form.querySelector("#terminal-input");
-    if (!isAttached(session) || (machine && machineAccess(machine) !== "operate") || !input.value.length) return;
-    if (sendWS({ type: "pty.input", data: input.value + "\r" })) {
-      drafts.delete(session.id + "-pty");
-      input.value = "";
-      input.focus();
-    } else announce("端末との接続を確認してください。");
-    return;
-  }
   if (!body) return;
   if (form.id === "briefing-form") {
     const briefing = activeBriefing(body);
@@ -3401,7 +4344,9 @@ screen.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "chat-form") {
-    const value = form.querySelector("#chat-input").value;
+    const input = form.querySelector("#chat-input");
+    if (composingInputs.has(input)) return;
+    const value = input.value;
     const message = value.trim();
     if (!message) return;
     const key = body.id + "-chat";
@@ -3416,33 +4361,27 @@ secretaryPanel.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target;
   if (form.id === "secretary-form") {
-    const question = form.querySelector("#secretary-input").value;
+    const input = form.querySelector("#secretary-input");
+    if (composingInputs.has(input)) return;
+    const question = input.value;
     if (question.trim()) askSecretary(question, true);
-  } else if (form.id === "terminal-form") {
-    const input = form.querySelector("#terminal-input");
-    if (isAttached(secretarySession) && input.value && sendWS({ type: "pty.input", data: input.value + "\r" })) {
-      drafts.delete(secretarySession.id + "-pty");
-      input.value = "";
-      input.focus();
-    }
   } else if (form.id === "secretary-persona-form" && !secretaryBusy) {
     const persona_id = form.querySelector("#secretary-persona").value;
-    if (!persona_id || persona_id === state.secretary.persona_id) return;
+    const workdir = form.elements.workdir.value;
+    const edit = {};
+    if (persona_id && persona_id !== state.secretary.persona_id) edit.persona_id = persona_id;
+    if (workdir !== (state.secretary.workdir ?? "")) edit.workdir = workdir;
+    if (!Object.keys(edit).length) return;
     secretaryBusy = true;
     try {
-      const result = await request("/api/secretary", "PUT", { persona_id });
+      const result = await request("/api/secretary", "PUT", edit);
       state.secretary = result;
-      terminals.delete(secretarySession.id);
-      if (ptyTarget === secretarySession.id) {
-        sendWS({ type: "pty.detach" });
-        ptyTarget = undefined;
-      }
       renderSecretary();
       renderChrome();
       syncPTY();
       updateConnection();
-      if (result.started === false) secretaryFeedback("担当格を保存しました。CLI を起動できませんでした。");
-      else secretaryFeedback("担当エージェント格を保存しました。");
+      if (result.started === false) secretaryFeedback("秘書の設定を保存しました。CLI を起動できませんでした。");
+      else secretaryFeedback("秘書の設定を保存しました。");
     } catch (error) {
       secretaryFeedback(error.message);
     } finally {
