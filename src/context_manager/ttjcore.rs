@@ -74,12 +74,14 @@ struct ConnectionSettings {
 
 #[derive(Debug)]
 struct TtjSnapshot {
+    pub project_id: String,
     pub task_id: String,
-    pub task_revision: i64,
     pub ticket_id: String,
+    pub ticket_revision: i64,
     pub ticket_title: String,
     pub ticket_status: String,
     pub worker_id: String,
+    pub paths: Vec<String>,
     pub exclusions: Vec<String>,
     pub artifacts: Vec<String>,
     pub knowledges: Vec<String>,
@@ -87,14 +89,15 @@ struct TtjSnapshot {
     pub job_revision: Option<i64>,
     pub job_title: Option<String>,
     pub job_criteria: Vec<String>,
+    pub job_instructions: Option<String>,
     pub job_status: Option<String>,
     pub context: Vec<String>,
-    pub stop_position: Option<String>,
+    pub resume: Option<String>,
     pub result: Option<String>,
 }
 
-/// Official TTJ 1.2.0 / TTJCore v0.2.2 adapter over `ttjcore` CLI / port-free local IPC.
-/// Never touches TTJCore's SQLite files directly, and never creates TTJ Session records (TTJ 1.2.0).
+/// Official TTJ 2.0.0 / TTJCore v0.3.1 adapter over `ttjcore` CLI / port-free local IPC.
+/// Never touches TTJCore's SQLite files directly, and never creates TTJ Session records.
 pub struct TtjCoreContextManager<'a> {
     cfg: ConnectionSettings,
     store: &'a RuntimeStore,
@@ -142,11 +145,14 @@ impl<'a> TtjCoreContextManager<'a> {
         let names = methods["result"]["methods"].as_array();
         let required = [
             "ticket.snapshot",
-            "task.update",
+            "handoff.set",
             "status.set",
             "task.create_one_shot",
+            "worker.create",
+            "artifact.create",
+            "finding.report",
         ];
-        if methods["protocol"] == "TTJ/1.2.0"
+        if methods["protocol"] == "TTJ/2.0.0"
             && required.iter().all(|method| {
                 names.is_some_and(|entries| {
                     entries
@@ -159,7 +165,7 @@ impl<'a> TtjCoreContextManager<'a> {
         }
         Err(GyumuError::External {
             tool: BACKEND.to_owned(),
-            message: "TTJ/1.2.0 with all required methods is unavailable (TTJCore 0.2.2 or compatible required)".to_owned(),
+            message: "TTJ/2.0.0 with all required methods is unavailable (TTJCore 0.3.1 or compatible required)".to_owned(),
         })
     }
 
@@ -235,7 +241,7 @@ impl<'a> TtjCoreContextManager<'a> {
         matches!(err, GyumuError::External { tool, .. } if tool == "ttjcore IPC")
     }
 
-    /// T33: Atomically fetch Ticket/Task/Job/Run/context via `ticket.snapshot`.
+    /// T33: Atomically fetch Project/Ticket/Task/Job/Run/context via `ticket.snapshot` (TTJ/2.0.0).
     fn ticket_snapshot(&self, ticket_or_job_id: &str) -> Result<TtjSnapshot> {
         let res = self.call_rpc("ticket.snapshot", &json!({ "id": ticket_or_job_id }))?;
         let task = &res["task"];
@@ -246,17 +252,24 @@ impl<'a> TtjCoreContextManager<'a> {
         let ticket_rec = &ticket["record"];
         let job_rec = &job["record"];
 
+        let project_id = required_id(&res["project"], "ticket.snapshot")?;
         let task_id = required_id(&task_rec["id"], "ticket.snapshot")?;
-        let task_revision = task["revision"].as_i64().unwrap_or(0);
 
         let ticket_id = required_id(&ticket_rec["id"], "ticket.snapshot")?;
+        let ticket_revision = ticket["revision"].as_i64().unwrap_or(0);
         let ticket_title = ticket_rec["title"].as_str().unwrap_or("").to_string();
         let ticket_status = ticket_rec["status"].as_str().unwrap_or("todo").to_string();
-        let worker_id = required_id(&ticket_rec["worker_id"], "ticket.snapshot")?;
+        let worker_id = required_id(&ticket_rec["worker"], "ticket.snapshot")?;
 
+        let mut paths = json_str_array(&ticket_rec["paths"]);
+        for p in json_str_array(&job_rec["paths"]) {
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
         let exclusions = json_str_array(&ticket_rec["exclusions"]);
-        let mut artifacts = json_str_array(&ticket_rec["artifacts"]);
-        for a in json_str_array(&job_rec["artifacts"]) {
+        let mut artifacts = json_str_array(&task_rec["artifacts"]);
+        for a in json_str_array(&job_rec["evidence"]) {
             if !artifacts.contains(&a) {
                 artifacts.push(a);
             }
@@ -267,27 +280,21 @@ impl<'a> TtjCoreContextManager<'a> {
         let job_revision = job["revision"].as_i64();
         let job_title = job_rec["title"].as_str().map(ToString::to_string);
         let job_criteria = json_str_array(&job_rec["criteria"]);
+        let job_instructions = job_rec["instructions"].as_str().map(ToString::to_string);
         let job_status = job_rec["status"].as_str().map(ToString::to_string);
         let context = json_str_array(&res["context"]);
-        let stop_position = task_rec["handoffs"]
-            .as_array()
-            .and_then(|handoffs| {
-                handoffs.iter().rev().find(|item| {
-                    item["worker_id"].as_str() == Some(worker_id.as_str())
-                        && item["current_ticket_id"].as_str() == Some(ticket_id.as_str())
-                })
-            })
-            .and_then(|item| item["stop_position"].as_str())
-            .map(str::to_owned);
+        let resume = job_rec["resume"].as_str().map(str::to_owned);
         let result = job_rec["result"].as_str().map(str::to_owned);
 
         Ok(TtjSnapshot {
+            project_id,
             task_id,
-            task_revision,
             ticket_id,
+            ticket_revision,
             ticket_title,
             ticket_status,
             worker_id,
+            paths,
             exclusions,
             artifacts,
             knowledges,
@@ -295,9 +302,10 @@ impl<'a> TtjCoreContextManager<'a> {
             job_revision,
             job_title,
             job_criteria,
+            job_instructions,
             job_status,
             context,
-            stop_position,
+            resume,
             result,
         })
     }
@@ -323,7 +331,7 @@ impl<'a> TtjCoreContextManager<'a> {
         } else {
             Some(Checkpoint {
                 summary: snap.context.join("\n---\n"),
-                next_step: snap.stop_position.or_else(|| {
+                next_step: snap.resume.or_else(|| {
                     snap.job_id
                         .as_ref()
                         .map(|job| format!("Continue job {job} on reference {}", snap.ticket_id))
@@ -340,7 +348,10 @@ impl<'a> TtjCoreContextManager<'a> {
             scope_id: snap.task_id,
             objective,
             criteria,
-            constraints: snap.exclusions,
+            constraints: snap.exclusions.clone(),
+            paths: snap.paths,
+            exclusions: snap.exclusions,
+            instructions: snap.job_instructions,
             artifact_refs: snap.artifacts,
             knowledge_refs: snap.knowledges,
             work_state,
@@ -366,6 +377,19 @@ impl<'a> TtjCoreContextManager<'a> {
                     context.constraints.push(constraint);
                 }
             }
+            for path in fields.paths {
+                if !context.paths.contains(&path) {
+                    context.paths.push(path);
+                }
+            }
+            for exclusion in fields.exclusions {
+                if !context.exclusions.contains(&exclusion) {
+                    context.exclusions.push(exclusion);
+                }
+            }
+            if fields.instructions.is_some() {
+                context.instructions = fields.instructions;
+            }
             for artifact in fields.artifact_refs {
                 if !context.artifact_refs.contains(&artifact) {
                     context.artifact_refs.push(artifact);
@@ -380,7 +404,7 @@ impl<'a> TtjCoreContextManager<'a> {
         Ok(context)
     }
 
-    /// T34: Scoped `Task.handoffs` update preserving `worker_id`, existing Ticket, and Job plan.
+    /// T34: Scoped `Ticket.handoff` update via `handoff.set` preserving `worker`, Ticket, and Job plan.
     /// Used on GYUMU rebirth/checkpoint so conversation resets NEVER cancel or recreate the Ticket.
     fn handoff_params(
         &self,
@@ -398,41 +422,38 @@ impl<'a> TtjCoreContextManager<'a> {
             )));
         }
 
-        let mut handoff = json!({
-            "current_ticket_id": snap.ticket_id,
-            "worker_id": snap.worker_id,
-            "context": summary,
-        });
-        if let Some(jid) = &snap.job_id {
-            handoff["current_job_id"] = json!(jid);
-        }
-        if let Some(pos) = stop_position {
-            handoff["stop_position"] = json!(pos);
+        let mut lines = vec![summary.trim().to_owned()];
+        if let Some(pos) = stop_position.filter(|p| !p.trim().is_empty()) {
+            lines.push(format!("Next step: {}", pos.trim()));
         }
         if !blockers.is_empty() {
-            handoff["blockers"] = json!(blockers);
+            lines.push(format!("Blockers: {}", blockers.join("; ")));
         }
+        let content = lines
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
 
         let params = json!({
             "actor": [snap.worker_id],
-            "id": snap.task_id,
-            "revision": snap.task_revision,
-            "ticket_id": snap.ticket_id,
-            "operation": operation_id.as_str(),
-            "patch": {
-                "handoffs": [handoff]
-            }
+            "id": snap.ticket_id,
+            "revision": snap.ticket_revision,
+            "content": content,
+            "operation": operation_id.as_str()
         });
         Ok(params)
     }
 
-    /// Report Job status transition (e.g. `doing`, `completed`, `blocked`) using fixed `actor: [worker_id]`.
+    /// Report Job status transition (e.g. `doing`, `completed`, `blocked`) using fixed `actor: [worker]`.
     fn status_params(
         &self,
         ticket_id: &str,
         status: &str,
         result_text: Option<&str>,
         reason: Option<&str>,
+        block: Option<&str>,
+        evidence_artifacts: &[String],
         operation_id: &OperationId,
     ) -> Result<Value> {
         let snap = self.ticket_snapshot(ticket_id)?;
@@ -460,6 +481,16 @@ impl<'a> TtjCoreContextManager<'a> {
         if let Some(rsn) = reason {
             params["reason"] = json!(rsn);
         }
+        if status == "blocked" {
+            let category = match block {
+                Some("ambiguity" | "defect" | "dependency" | "external") => block.unwrap(),
+                _ => "external",
+            };
+            params["block"] = json!(category);
+        }
+        if !evidence_artifacts.is_empty() {
+            params["evidence"] = json!(evidence_artifacts);
+        }
         Ok(params)
     }
 
@@ -479,17 +510,31 @@ impl<'a> TtjCoreContextManager<'a> {
                 required_id(&created["value"]["record"]["id"], "project.create")?
             }
         };
-        let created = self.call_rpc(
-            "task.create_one_shot",
+        let worker_name = req
+            .individual_id
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("gyumu-{operation}"));
+        let worker = self.call_rpc(
+            "worker.create",
             &json!({
                 "actor": ["operator"],
-                "parent": project,
-                "operation": operation.as_str(),
-                "worker_name": req.individual_id.as_ref().map(ToString::to_string)
-                    .unwrap_or_else(|| format!("gyumu-{operation}")),
-                "record": { "title": req.objective, "criteria": req.criteria }
+                "operation": format!("gyumu-worker-{operation}"),
+                "record": { "name": worker_name }
             }),
         )?;
+        let worker_id = required_id(&worker["value"]["record"]["id"], "worker.create")?;
+        let mut params = json!({
+            "actor": ["operator"],
+            "parent": project,
+            "worker": worker_id,
+            "operation": operation.as_str(),
+            "record": { "title": req.objective, "criteria": req.criteria }
+        });
+        if !req.exclusions.is_empty() {
+            params["exclusions"] = json!(req.exclusions);
+        }
+        let created = self.call_rpc("task.create_one_shot", &params)?;
         let ticket = &created["value"]["ticket"];
         let work = WorkRef {
             backend: BACKEND.to_owned(),
@@ -601,7 +646,7 @@ impl<'a> TtjCoreContextManager<'a> {
         payload: &mut Value,
     ) -> Result<&'static str> {
         let method = match action {
-            "handoff" => "task.update",
+            "handoff" => "handoff.set",
             "status_set" => "status.set",
             _ => {
                 return Err(GyumuError::InvalidArgument(format!(
@@ -626,6 +671,8 @@ impl<'a> TtjCoreContextManager<'a> {
                 payload["status"].as_str().unwrap_or_default(),
                 payload["result"].as_str(),
                 payload["reason"].as_str(),
+                payload["block"].as_str(),
+                &json_str_array(&payload["evidence_artifacts"]),
                 operation,
             )?,
         };
@@ -905,6 +952,9 @@ impl ContextManager for TtjCoreContextManager<'_> {
                 objective: req.objective.clone(),
                 criteria: req.criteria.clone(),
                 constraints: req.constraints.clone(),
+                paths: req.paths.clone(),
+                exclusions: req.exclusions.clone(),
+                instructions: req.instructions.clone(),
                 artifact_refs: req.artifact_refs.clone(),
                 knowledge_refs: req.knowledge_refs.clone(),
             },
@@ -951,6 +1001,7 @@ impl ContextManager for TtjCoreContextManager<'_> {
                 "status": status,
                 "result": result,
                 "reason": (status == "canceled").then_some(&outcome.summary),
+                "evidence_artifacts": outcome.evidence_artifacts,
             }),
         )
     }
@@ -974,8 +1025,71 @@ impl ContextManager for TtjCoreContextManager<'_> {
             work,
             operation,
             "status_set",
-            json!({ "status": "blocked", "reason": reason }),
+            json!({ "status": "blocked", "reason": reason, "block": blocker.block }),
         )
+    }
+
+    fn record_verification_artifact(
+        &self,
+        work: &WorkRef,
+        title: &str,
+        uri: &str,
+        summary: &str,
+        operation: &OperationId,
+    ) -> Result<Option<String>> {
+        let snap = self.ticket_snapshot(&work.reference)?;
+        let mut record = json!({
+            "title": title,
+            "kind": "report",
+            "uri": uri,
+            "summary": summary,
+            "task": snap.task_id,
+        });
+        if let Some(job_id) = snap.job_id {
+            record["job"] = json!(job_id);
+        }
+        let created = self.call_rpc(
+            "artifact.create",
+            &json!({
+                "actor": [snap.worker_id],
+                "parent": snap.project_id,
+                "operation": operation.as_str(),
+                "record": record,
+            }),
+        )?;
+        Ok(created["value"]["record"]["id"]
+            .as_str()
+            .map(ToString::to_string))
+    }
+
+    fn report_finding(
+        &self,
+        work: &WorkRef,
+        kind: &str,
+        summary: &str,
+        detail: Option<&str>,
+        paths: &[String],
+        operation: &OperationId,
+    ) -> Result<Option<String>> {
+        let snap = self.ticket_snapshot(&work.reference)?;
+        let mut params = json!({
+            "actor": [snap.worker_id],
+            "project": snap.project_id,
+            "kind": kind,
+            "summary": summary,
+            "tickets": [snap.ticket_id],
+            "operation": operation.as_str(),
+        });
+        if let Some(d) = detail.filter(|s| !s.trim().is_empty()) {
+            params["detail"] = json!(d);
+        }
+        if !paths.is_empty() {
+            params["paths"] = json!(paths);
+        }
+        let created = self.call_rpc("finding.report", &params)?;
+        Ok(created["value"]["record"]["id"]
+            .as_str()
+            .map(ToString::to_string))
     }
 
     fn collect_scope(&self, scope: &WorkScopeId) -> Result<ScopeCollection> {

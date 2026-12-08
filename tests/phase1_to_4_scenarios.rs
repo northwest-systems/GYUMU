@@ -255,6 +255,9 @@ fn t02_t22_local_work_requires_evidence_and_exit_zero_does_not_complete_work() {
                 objective: "Implement feature X".to_string(),
                 criteria: vec!["cargo test passes".to_string()],
                 constraints: vec!["Do not touch unrelated files".to_string()],
+                paths: Vec::new(),
+                exclusions: Vec::new(),
+                instructions: None,
                 artifact_refs: vec!["artifact:plan".to_string()],
                 knowledge_refs: Vec::new(),
             },
@@ -345,6 +348,9 @@ fn t04_t16_t17_t18_rebirth_preserves_id_and_shell_clears_old_context_and_blocks_
             objective: "Research then implement".to_string(),
             criteria: vec!["Tests pass".to_string()],
             constraints: vec![],
+            paths: vec![],
+            exclusions: vec![],
+            instructions: None,
             artifact_refs: vec![],
             knowledge_refs: vec![],
         },
@@ -619,7 +625,10 @@ fn standalone_shell_session_runs_without_tool_timeout_and_supports_monitoring() 
         },
         Some(denied_actor.individual_id.as_str()),
     );
-    assert!(matches!(denied, Err(gyumu::core::GyumuError::Unauthorized(_))));
+    assert!(matches!(
+        denied,
+        Err(gyumu::core::GyumuError::Unauthorized(_))
+    ));
 
     // Profile with allow_shell_launch = true can launch and monitor an independent Shell session.
     let builder_profile = ProfileId::parse("shell-builder").unwrap();
@@ -921,6 +930,9 @@ fn t30_t31_t32_context_budget_profile_isolation_and_agy_normal_agent() {
             objective: "Needs auth".to_string(),
             criteria: vec!["Done".to_string()],
             constraints: vec![],
+            paths: vec![],
+            exclusions: vec![],
+            instructions: None,
             artifact_refs: vec![],
             knowledge_refs: vec![],
         },
@@ -933,6 +945,7 @@ fn t30_t31_t32_context_budget_profile_isolation_and_agy_normal_agent() {
             operation_id: None,
             reason: "API quota exhausted".to_string(),
             unblock_condition: Some("Quota reset".to_string()),
+            block: None,
         },
     )
     .unwrap();

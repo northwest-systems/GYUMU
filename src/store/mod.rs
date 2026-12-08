@@ -12,6 +12,7 @@ use crate::core::model::{
     ProviderKind, RuntimeEvent, RuntimeState, SessionKind, SessionMessage, TerminalSession,
     WorkRef, WorkState,
 };
+use crate::verify::{VerificationRow, VerifyStatus};
 
 const LEASE_TOKEN_PREFIX: &str = "lease-";
 
@@ -23,6 +24,12 @@ pub struct LocalWorkRecord {
     pub objective: String,
     pub criteria: Vec<String>,
     pub constraints: Vec<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     pub artifact_refs: Vec<String>,
     pub knowledge_refs: Vec<String>,
     pub work_state: WorkState,
@@ -177,6 +184,25 @@ impl RuntimeStore {
                 blocker_reason TEXT,
                 blocker_unblock_condition TEXT,
                 created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                paths_json TEXT NOT NULL DEFAULT '[]',
+                exclusions_json TEXT NOT NULL DEFAULT '[]',
+                instructions TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS verifications (
+                verify_id TEXT PRIMARY KEY,
+                work_scope TEXT NOT NULL,
+                work_ref_backend TEXT,
+                work_ref_id TEXT,
+                implementer_id TEXT NOT NULL,
+                implementer_generation INTEGER NOT NULL,
+                reviewer_id TEXT,
+                reviewer_generation INTEGER,
+                status TEXT NOT NULL,
+                snapshot_hash TEXT,
+                bundle_path TEXT NOT NULL,
+                created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
 
@@ -216,8 +242,17 @@ impl RuntimeStore {
             CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(to_session, created_at);
             CREATE INDEX IF NOT EXISTS idx_launch_scope ON launch_log(work_scope);
             CREATE INDEX IF NOT EXISTS idx_launch_created ON launch_log(created_at);
+            CREATE INDEX IF NOT EXISTS idx_verifications_scope ON verifications(work_scope, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_verifications_impl ON verifications(implementer_id, updated_at);
             "#,
         )?;
+        for alter in [
+            "ALTER TABLE local_work ADD COLUMN paths_json TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE local_work ADD COLUMN exclusions_json TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE local_work ADD COLUMN instructions TEXT",
+        ] {
+            let _ = self.conn.execute(alter, []);
+        }
         self.conn.execute(
             "UPDATE operations SET result_json = json_remove(result_json, '$.lease_token')
              WHERE kind = 'start_llm' AND json_type(result_json, '$.lease_token') IS NOT NULL",
@@ -982,8 +1017,9 @@ impl RuntimeStore {
             "INSERT INTO local_work (
                 work_id, work_scope, individual_id, objective, criteria_json, constraints_json,
                 artifact_refs_json, knowledge_refs_json, work_state, checkpoint_json, outcome_json,
-                blocker_reason, blocker_unblock_condition, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                blocker_reason, blocker_unblock_condition, created_at, updated_at,
+                paths_json, exclusions_json, instructions
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT(work_id) DO UPDATE SET
                 work_scope = excluded.work_scope,
                 individual_id = excluded.individual_id,
@@ -997,7 +1033,10 @@ impl RuntimeStore {
                 outcome_json = excluded.outcome_json,
                 blocker_reason = excluded.blocker_reason,
                 blocker_unblock_condition = excluded.blocker_unblock_condition,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                paths_json = excluded.paths_json,
+                exclusions_json = excluded.exclusions_json,
+                instructions = excluded.instructions",
             params![
                 work.work_id,
                 work.work_scope.as_str(),
@@ -1014,6 +1053,9 @@ impl RuntimeStore {
                 work.blocker_unblock_condition,
                 work.created_at.to_rfc3339(),
                 work.updated_at.to_rfc3339(),
+                serde_json::to_string(&work.paths)?,
+                serde_json::to_string(&work.exclusions)?,
+                work.instructions,
             ],
         )?;
         Ok(())
@@ -1044,7 +1086,8 @@ impl RuntimeStore {
             .query_row(
                 "SELECT work_id, work_scope, individual_id, objective, criteria_json, constraints_json,
                         artifact_refs_json, knowledge_refs_json, work_state, checkpoint_json, outcome_json,
-                        blocker_reason, blocker_unblock_condition, created_at, updated_at
+                        blocker_reason, blocker_unblock_condition, created_at, updated_at,
+                        paths_json, exclusions_json, instructions
                  FROM local_work WHERE work_id = ?1",
                 params![work_id],
                 row_to_local_work,
@@ -1057,7 +1100,8 @@ impl RuntimeStore {
         let mut stmt = self.conn.prepare(
             "SELECT work_id, work_scope, individual_id, objective, criteria_json, constraints_json,
                     artifact_refs_json, knowledge_refs_json, work_state, checkpoint_json, outcome_json,
-                    blocker_reason, blocker_unblock_condition, created_at, updated_at
+                    blocker_reason, blocker_unblock_condition, created_at, updated_at,
+                    paths_json, exclusions_json, instructions
              FROM local_work WHERE work_scope = ?1 ORDER BY created_at ASC",
         )?;
         let rows = stmt.query_map(params![scope.as_str()], row_to_local_work)?;
@@ -1066,6 +1110,95 @@ impl RuntimeStore {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    // ---- Fidelity Verifications (GYUMU x FIDEL) ----
+
+    pub fn upsert_verification(&self, row: &VerificationRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO verifications (
+                verify_id, work_scope, work_ref_backend, work_ref_id,
+                implementer_id, implementer_generation, reviewer_id, reviewer_generation,
+                status, snapshot_hash, bundle_path, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(verify_id) DO UPDATE SET
+                reviewer_id = excluded.reviewer_id,
+                reviewer_generation = excluded.reviewer_generation,
+                status = excluded.status,
+                snapshot_hash = excluded.snapshot_hash,
+                bundle_path = excluded.bundle_path,
+                updated_at = excluded.updated_at",
+            params![
+                row.verify_id,
+                row.work_scope.as_str(),
+                row.work_ref.as_ref().map(|w| w.backend.as_str()),
+                row.work_ref.as_ref().map(|w| w.reference.as_str()),
+                row.implementer_id.as_str(),
+                row.implementer_generation,
+                row.reviewer_id.as_ref().map(|r| r.as_str()),
+                row.reviewer_generation,
+                row.status.as_str(),
+                row.snapshot_hash,
+                row.bundle_path,
+                row.created_at.to_rfc3339(),
+                row.updated_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_verification(&self, verify_id: &str) -> Result<Option<VerificationRow>> {
+        self.conn
+            .query_row(
+                "SELECT verify_id, work_scope, work_ref_backend, work_ref_id,
+                        implementer_id, implementer_generation, reviewer_id, reviewer_generation,
+                        status, snapshot_hash, bundle_path, created_at, updated_at
+                 FROM verifications WHERE verify_id = ?1",
+                params![verify_id],
+                row_to_verification,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn list_verifications_by_scope(&self, scope: &WorkScopeId) -> Result<Vec<VerificationRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT verify_id, work_scope, work_ref_backend, work_ref_id,
+                    implementer_id, implementer_generation, reviewer_id, reviewer_generation,
+                    status, snapshot_hash, bundle_path, created_at, updated_at
+             FROM verifications WHERE work_scope = ?1 ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![scope.as_str()], row_to_verification)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn latest_verification_for_work(
+        &self,
+        individual_id: &IndividualId,
+        work_ref: &WorkRef,
+    ) -> Result<Option<VerificationRow>> {
+        self.conn
+            .query_row(
+                "SELECT verify_id, work_scope, work_ref_backend, work_ref_id,
+                        implementer_id, implementer_generation, reviewer_id, reviewer_generation,
+                        status, snapshot_hash, bundle_path, created_at, updated_at
+                 FROM verifications
+                 WHERE implementer_id = ?1 AND work_ref_backend = ?2 AND work_ref_id = ?3
+                 ORDER BY updated_at DESC, rowid DESC
+                 LIMIT 1",
+                params![
+                    individual_id.as_str(),
+                    work_ref.backend.as_str(),
+                    work_ref.reference.as_str()
+                ],
+                row_to_verification,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     // ---- Inter-Session Messages (Bot-to-Bot / Session Conversation) ----
@@ -1300,6 +1433,8 @@ fn row_to_local_work(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalWorkRecor
     let artifacts_s: String = row.get(6)?;
     let knowledge_s: String = row.get(7)?;
     let state_s: String = row.get(8)?;
+    let paths_s: String = row.get(15)?;
+    let exclusions_s: String = row.get(16)?;
     Ok(LocalWorkRecord {
         work_id: row.get(0)?,
         work_scope: WorkScopeId::parse(scope_s).map_err(to_sql_err)?,
@@ -1309,6 +1444,9 @@ fn row_to_local_work(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalWorkRecor
         objective: row.get(3)?,
         criteria: serde_json::from_str(&criteria_s).map_err(to_sql_err)?,
         constraints: serde_json::from_str(&constraints_s).map_err(to_sql_err)?,
+        paths: serde_json::from_str(&paths_s).map_err(to_sql_err)?,
+        exclusions: serde_json::from_str(&exclusions_s).map_err(to_sql_err)?,
+        instructions: row.get(17)?,
         artifact_refs: serde_json::from_str(&artifacts_s).map_err(to_sql_err)?,
         knowledge_refs: serde_json::from_str(&knowledge_s).map_err(to_sql_err)?,
         work_state: WorkState::parse(&state_s).map_err(to_sql_err)?,
@@ -1318,6 +1456,38 @@ fn row_to_local_work(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalWorkRecor
         blocker_unblock_condition: row.get(12)?,
         created_at: parse_dt(row.get(13)?)?,
         updated_at: parse_dt(row.get(14)?)?,
+    })
+}
+
+fn row_to_verification(row: &rusqlite::Row<'_>) -> rusqlite::Result<VerificationRow> {
+    let scope_s: String = row.get(1)?;
+    let backend: Option<String> = row.get(2)?;
+    let ref_id: Option<String> = row.get(3)?;
+    let work_ref = match (backend, ref_id) {
+        (Some(b), Some(r)) => Some(WorkRef {
+            backend: b,
+            reference: r,
+        }),
+        _ => None,
+    };
+    let impl_s: String = row.get(4)?;
+    let rev_s: Option<String> = row.get(6)?;
+    let status_s: String = row.get(8)?;
+    Ok(VerificationRow {
+        verify_id: row.get(0)?,
+        work_scope: WorkScopeId::parse(scope_s).map_err(to_sql_err)?,
+        work_ref,
+        implementer_id: IndividualId::parse(impl_s).map_err(to_sql_err)?,
+        implementer_generation: row.get(5)?,
+        reviewer_id: rev_s
+            .map(|s| IndividualId::parse(s).map_err(to_sql_err))
+            .transpose()?,
+        reviewer_generation: row.get(7)?,
+        status: VerifyStatus::parse(&status_s).map_err(to_sql_err)?,
+        snapshot_hash: row.get(9)?,
+        bundle_path: row.get(10)?,
+        created_at: parse_dt(row.get(11)?)?,
+        updated_at: parse_dt(row.get(12)?)?,
     })
 }
 

@@ -210,6 +210,30 @@ impl ContextBuilder {
                     mandatory.push_str(&format!("- {c}\n"));
                 }
             }
+            if !wc.paths.is_empty() {
+                mandatory.push_str("\n## Target Scope Paths\n\n");
+                for p in &wc.paths {
+                    mandatory.push_str(&format!("- `{p}`\n"));
+                }
+            }
+            if !wc.exclusions.is_empty() {
+                let extra_exclusions: Vec<&String> = wc
+                    .exclusions
+                    .iter()
+                    .filter(|e| !wc.constraints.contains(*e))
+                    .collect();
+                if !extra_exclusions.is_empty() {
+                    mandatory.push_str("\n## Exclusions (Do Not Modify)\n\n");
+                    for e in extra_exclusions {
+                        mandatory.push_str(&format!("- {e}\n"));
+                    }
+                }
+            }
+            if let Some(instr) = wc.instructions.as_deref().filter(|s| !s.trim().is_empty()) {
+                mandatory.push_str("\n## Work Instructions\n\n");
+                mandatory.push_str(instr.trim());
+                mandatory.push('\n');
+            }
             if let Some(cp) = &wc.checkpoint {
                 mandatory.push_str("\n## Checkpoint\n\n");
                 mandatory.push_str(&format!("- Summary: {}\n", cp.summary));

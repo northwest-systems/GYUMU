@@ -86,3 +86,25 @@ gyumu slots sync --json
 gyumu slots context finish --evidence evidence.json
 gyumu slots context block --reason-file reason.md --unblock "認証トークン設定後に再開"
 ```
+
+## 8. 忠実性検証（FIDEL 統合 `gyumu verify`）
+
+プロファイルの `fidelity_gate` が `require` の場合（または任意に検証したい場合）、`finish` の前に以下を実行する。並走セッションがある場合は `--path`（未指定時は `WorkContext.paths` を自動継承）でスコープを限定する。
+
+```bash
+# 1. 作業前に指示原本・Expected・スコープ内ベースラインを固定
+VERIFY_ID=$(gyumu verify begin --path src/target.rs)
+
+# 2. 指示範囲のみ実装後、スコープ内の実差分を収集
+gyumu verify collect "$VERIFY_ID" --json
+
+# 3. 独立した読み取り専用 Reviewer セッションを起動して判定を待つ（完了後自動後片付け）
+gyumu verify review "$VERIFY_ID" --wait --json
+
+# Reviewer セッション側が判定結果を提出する場合（GYUMU_LEASE_TOKEN で同一セッションを自動拒否）
+gyumu verify submit "$VERIFY_ID" --review /path/to/review.json --json
+
+# 状態・レポート確認 / 中止
+gyumu verify show "$VERIFY_ID"
+gyumu verify cancel "$VERIFY_ID" --reason "作業方針変更"
+```

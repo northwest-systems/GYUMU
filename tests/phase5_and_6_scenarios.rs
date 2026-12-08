@@ -251,7 +251,7 @@ fn t27_t28_t29_phase5_memory_lifecycle_guards_and_context_reuse() {
 }
 
 #[test]
-fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync() {
+fn t33_t34_t35_t36_t37_t38_phase6_ttj_2_0_0_live_integration_and_outage_resync() {
     let tmp = TempDir::new().unwrap();
     let proj = tmp.path().join("proj");
     let data = tmp.path().join("data");
@@ -320,13 +320,15 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
         &json!({
             "actor": ["operator"],
             "record": {
-                "task_id": tsk_id,
-                "worker_id": wkr_id,
-                "title": "Implement TTJ 1.2.0 lifecycle",
+                "task": tsk_id,
+                "worker": wkr_id,
+                "title": "Implement TTJ 2.0.0 lifecycle",
+                "paths": ["src/target.rs"],
                 "exclusions": ["Do not create TTJ Session records"],
                 "jobs": [{
                     "title": "Verify snapshot and rebirth handoff",
-                    "criteria": ["ticket.snapshot returns context", "rebirth keeps worker_id"]
+                    "criteria": ["ticket.snapshot returns context", "rebirth keeps worker"],
+                    "instructions": "Keep changes scoped to src/target.rs"
                 }]
             }
         }),
@@ -373,6 +375,8 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
     assert!(generation_one.contains("Verify snapshot and rebirth handoff"));
     assert!(generation_one.contains("ticket.snapshot returns context"));
     assert!(generation_one.contains("Do not create TTJ Session records"));
+    assert!(generation_one.contains("src/target.rs"));
+    assert!(generation_one.contains("Keep changes scoped to src/target.rs"));
 
     let id = started.individual_id.as_str();
     let listed = cli_json(&["slots", "list", "--id", id, "--json"]);
@@ -406,9 +410,15 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
     let snap_after_rb = daemon.call("ticket.snapshot", &json!({ "id": tkt_id }));
     let rebound_ticket = &snap_after_rb["ticket"]["record"];
     assert_eq!(rebound_ticket["id"], tkt_id.as_str());
-    assert_eq!(rebound_ticket["worker_id"], wkr_id.as_str());
+    assert_eq!(rebound_ticket["worker"], wkr_id.as_str());
     assert_eq!(snap_after_rb["job"]["record"]["id"], job_id);
     assert_eq!(rebound_ticket["status"], "doing");
+    assert!(
+        rebound_ticket["handoff"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("HANDOFF_FROM_GEN1_TO_GEN2")
+    );
     assert!(
         snap_after_rb["context"]
             .as_array()
@@ -471,7 +481,7 @@ fn t33_t34_t35_t36_t37_t38_phase6_ttj_1_2_0_live_integration_and_outage_resync()
     let split_snapshot = daemon.call("ticket.snapshot", &json!({ "id": split_ticket }));
     assert_ne!(split_snapshot["task"]["record"]["id"], tsk_id.as_str());
     assert_ne!(
-        split_snapshot["ticket"]["record"]["worker_id"],
+        split_snapshot["ticket"]["record"]["worker"],
         wkr_id.as_str()
     );
     assert_eq!(

@@ -28,6 +28,9 @@ mod tests {
                     objective: "Review changes".into(),
                     criteria: vec!["Record findings".into()],
                     constraints: Vec::new(),
+                    paths: Vec::new(),
+                    exclusions: Vec::new(),
+                    instructions: None,
                     artifact_refs: Vec::new(),
                     knowledge_refs: Vec::new(),
                 },
@@ -37,6 +40,7 @@ mod tests {
         let blocker = BlockerReport {
             reason: "Missing access".into(),
             unblock_condition: None,
+            block: None,
         };
         manager.report_blocked(&work, &blocker, &operation).unwrap();
         assert!(matches!(
@@ -59,6 +63,7 @@ mod tests {
                     summary: "Done".into(),
                     evidence: vec!["Existing report".into()],
                     artifact_refs: Vec::new(),
+                    evidence_artifacts: Vec::new(),
                 },
                 &operation,
             ),
@@ -170,6 +175,9 @@ impl<'a> ContextManager for LocalContextManager<'a> {
             objective: req.objective.clone(),
             criteria: req.criteria.clone(),
             constraints: req.constraints.clone(),
+            paths: req.paths.clone(),
+            exclusions: req.exclusions.clone(),
+            instructions: req.instructions.clone(),
             artifact_refs: req.artifact_refs.clone(),
             knowledge_refs: req.knowledge_refs.clone(),
             work_state: if prior_state == WorkState::NotStarted {
@@ -213,6 +221,9 @@ impl<'a> ContextManager for LocalContextManager<'a> {
             objective: rec.objective,
             criteria: rec.criteria,
             constraints: rec.constraints,
+            paths: rec.paths,
+            exclusions: rec.exclusions,
+            instructions: rec.instructions,
             artifact_refs: rec.artifact_refs,
             knowledge_refs: rec.knowledge_refs,
             work_state: rec.work_state,
@@ -260,6 +271,9 @@ impl<'a> ContextManager for LocalContextManager<'a> {
                 objective: request.objective.clone(),
                 criteria: request.criteria.clone(),
                 constraints: request.constraints.clone(),
+                paths: request.paths.clone(),
+                exclusions: request.exclusions.clone(),
+                instructions: request.instructions.clone(),
                 artifact_refs: request.artifact_refs.clone(),
                 knowledge_refs: request.knowledge_refs.clone(),
             },

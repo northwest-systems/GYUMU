@@ -79,7 +79,7 @@ backend = "ttjcore"
 # project = "<project-id>"  # 新規作業の作成先
 ```
 
-標準バックエンドは TTJCore 0.2.2（TTJ/1.2.0）と互換の実装を使用します。初期化時、または設定済みプロジェクトで最初に LLM 個体を起動するときにバックエンドを準備します。実行ファイルが見つからない場合、`curl` で GitHub Releases の最新タグを解決し、Git でそのソースを取得して Cargo の `install --path . --locked` で公式 CLI をビルドします。ネットワーク、Git、Rust/Cargo、ビルド用ツールチェーンが必要です。`GYUMU_NO_AUTO_INSTALL=1` で自動導入を無効にできます。
+標準バックエンドは TTJCore 0.3.1（TTJ/2.0.0）と互換の実装を使用します。初期化時、または設定済みプロジェクトで最初に LLM 個体を起動するときにバックエンドを準備します。実行ファイルが見つからない場合、`curl` で GitHub Releases の最新タグを解決し、Git でそのソースを取得して Cargo の `install --path . --locked` で公式 CLI をビルドします。ネットワーク、Git、Rust/Cargo、ビルド用ツールチェーンが必要です。`GYUMU_NO_AUTO_INSTALL=1` で自動導入を無効にできます。
 
 Windows ではプロファイル指定時に自動起動を登録します。Linux/WSL では `systemctl --user` が使える場合にユーザーユニットを登録します。登録できない場合もサービスは利用でき、理由は `gyumu slots doctor` に表示されます。障害時は端末操作を続けられます。バックエンド復旧後に `gyumu slots sync` で保留した更新を再送します。`gyumu init` を再実行すると、設定済みバックエンドを明示的に起動できます。
 
@@ -101,7 +101,7 @@ Windows ではプロファイル指定時に自動起動を登録します。Lin
 
 ## テスト実行（WSL2 / Linux）
 
-テストは `local` の単体動作と、`ttjcore` の実機接続・停止中の保留・復旧時の再同期を検証します。実機シナリオには tmux と PATH 上の TTJCore 0.2.2 が必要です。
+テストは `local` の単体動作と、`ttjcore` の実機接続・停止中の保留・復旧時の再同期を検証します。実機シナリオには tmux と PATH 上の TTJCore 0.3.1 が必要です。
 
 ```bash
 GYUMU_NO_AUTO_INSTALL=1 CARGO_TARGET_DIR=~/.cache/gyumu-target cargo test

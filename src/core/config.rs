@@ -104,6 +104,7 @@ pub struct DataPaths {
     pub memory_db_path: PathBuf,
     pub profiles_dir: PathBuf,
     pub individuals_dir: PathBuf,
+    pub verifications_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub tmux_socket: String,
 }
@@ -147,6 +148,7 @@ impl DataPaths {
             memory_db_path: user_data_root.join("memory.sqlite3"),
             profiles_dir: user_data_root.join("profiles"),
             individuals_dir: project_data_dir.join("individuals"),
+            verifications_dir: project_data_dir.join("verifications"),
             logs_dir: project_data_dir.join("logs"),
             user_data_root,
             project_root,
@@ -161,6 +163,7 @@ impl DataPaths {
         fs::create_dir_all(&self.profiles_dir)?;
         fs::create_dir_all(&self.project_data_dir)?;
         fs::create_dir_all(&self.individuals_dir)?;
+        fs::create_dir_all(&self.verifications_dir)?;
         fs::create_dir_all(&self.logs_dir)?;
         Ok(())
     }

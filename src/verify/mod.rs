@@ -1,0 +1,892 @@
+pub mod report;
+pub mod snapshot;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::path::Path;
+
+use crate::context_manager::WorkContext;
+use crate::core::error::{GyumuError, Result};
+use crate::core::ids::{IndividualId, WorkScopeId};
+use crate::core::model::WorkRef;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyStatus {
+    Begun,
+    Collected,
+    Reviewing,
+    Passed,
+    Failed,
+    Stale,
+    Canceled,
+}
+
+impl VerifyStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Begun => "begun",
+            Self::Collected => "collected",
+            Self::Reviewing => "reviewing",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::Stale => "stale",
+            Self::Canceled => "canceled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "begun" => Ok(Self::Begun),
+            "collected" => Ok(Self::Collected),
+            "reviewing" => Ok(Self::Reviewing),
+            "passed" => Ok(Self::Passed),
+            "failed" => Ok(Self::Failed),
+            "stale" => Ok(Self::Stale),
+            "canceled" => Ok(Self::Canceled),
+            _ => Err(GyumuError::InvalidArgument(format!(
+                "unknown verification status: {s}"
+            ))),
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Passed | Self::Failed | Self::Stale | Self::Canceled
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerificationRow {
+    pub verify_id: String,
+    pub work_scope: WorkScopeId,
+    pub work_ref: Option<WorkRef>,
+    pub implementer_id: IndividualId,
+    pub implementer_generation: u32,
+    pub reviewer_id: Option<IndividualId>,
+    pub reviewer_generation: Option<u32>,
+    pub status: VerifyStatus,
+    pub snapshot_hash: Option<String>,
+    pub bundle_path: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpectedFile {
+    pub items: Vec<ExpectedItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpectedItem {
+    pub id: String,
+    pub description: String,
+    pub basis: String,
+    pub verification: String,
+}
+
+impl ExpectedFile {
+    pub fn validate(&self) -> Result<()> {
+        let mut seen = HashSet::new();
+        for item in &self.items {
+            if item.id.trim().is_empty() {
+                return Err(GyumuError::InvalidArgument(
+                    "expected items contain an empty id".into(),
+                ));
+            }
+            if !seen.insert(item.id.clone()) {
+                return Err(GyumuError::InvalidArgument(format!(
+                    "expected items contain duplicate id: {}",
+                    item.id
+                )));
+            }
+            if item.description.trim().is_empty() {
+                return Err(GyumuError::InvalidArgument(format!(
+                    "expected item '{}' has empty description",
+                    item.id
+                )));
+            }
+            if item.basis.trim().is_empty() {
+                return Err(GyumuError::InvalidArgument(format!(
+                    "expected item '{}' has empty basis",
+                    item.id
+                )));
+            }
+            if item.verification.trim().is_empty() {
+                return Err(GyumuError::InvalidArgument(format!(
+                    "expected item '{}' has empty verification",
+                    item.id
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Deterministically derive baseline Expected items from the authoritative WorkContext.
+    pub fn from_work_context(wc: &WorkContext) -> Self {
+        let mut items = Vec::new();
+        for (idx, criterion) in wc.criteria.iter().enumerate() {
+            items.push(ExpectedItem {
+                id: format!("E-{:03}", idx + 1),
+                description: criterion.clone(),
+                basis: format!("work.criteria[{idx}] ({})", wc.reference.reference),
+                verification: format!(
+                    "Verify criterion '{}' against actual diff/deliverables",
+                    criterion
+                ),
+            });
+        }
+        if !wc.exclusions.is_empty() {
+            let idx = items.len() + 1;
+            items.push(ExpectedItem {
+                id: format!("E-{:03}", idx),
+                description: format!("Respect exclusions: {}", wc.exclusions.join("; ")),
+                basis: format!("work.exclusions ({})", wc.reference.reference),
+                verification: "Confirm no excluded actions or out-of-scope edits appear in diff"
+                    .to_string(),
+            });
+        }
+        Self { items }
+    }
+}
+
+/// Assemble an immutable verbatim instruction snapshot from WorkContext and optional extra text.
+pub fn assemble_instruction(wc: Option<&WorkContext>, extra_instruction: Option<&str>) -> String {
+    let mut sections = Vec::new();
+    if let Some(wc) = wc {
+        let mut block = format!(
+            "# Work Context ({}: {})\n\n## Objective\n{}\n",
+            wc.reference.backend, wc.reference.reference, wc.objective
+        );
+        if !wc.criteria.is_empty() {
+            block.push_str("\n## Completion Criteria\n");
+            for c in &wc.criteria {
+                block.push_str(&format!("- {c}\n"));
+            }
+        }
+        if let Some(instr) = wc.instructions.as_deref().filter(|s| !s.trim().is_empty()) {
+            block.push_str("\n## Instructions\n");
+            block.push_str(instr.trim());
+            block.push('\n');
+        }
+        if !wc.exclusions.is_empty() {
+            block.push_str("\n## Exclusions\n");
+            for e in &wc.exclusions {
+                block.push_str(&format!("- {e}\n"));
+            }
+        }
+        if !wc.paths.is_empty() {
+            block.push_str("\n## Target Scope Paths\n");
+            for p in &wc.paths {
+                block.push_str(&format!("- `{p}`\n"));
+            }
+        }
+        sections.push(block);
+    }
+    if let Some(extra) = extra_instruction.filter(|s| !s.trim().is_empty()) {
+        if sections.is_empty() {
+            sections.push(extra.to_owned());
+        } else {
+            sections.push(format!(
+                "## Additional Verbatim Instruction\n\n{}",
+                extra.trim()
+            ));
+        }
+    }
+    sections.join("\n")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpecDocument {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineArtifact {
+    pub path: String,
+    pub existed: bool,
+    pub content: Option<String>,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineState {
+    pub workdir: String,
+    pub git_root: Option<String>,
+    pub base_commit: Option<String>,
+    pub baseline_artifacts: Vec<BaselineArtifact>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyWorkRecord {
+    pub verify_id: String,
+    pub work_scope: String,
+    pub work_ref: Option<WorkRef>,
+    pub instruction: String,
+    pub specs: Vec<SpecDocument>,
+    pub expected: ExpectedFile,
+    pub implementer_id: String,
+    pub implementer_generation: u32,
+    pub baseline: BaselineState,
+    pub target_artifacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffEntry {
+    pub id: String,
+    pub source: String,
+    pub path: String,
+    pub status: String,
+    pub diff: String,
+    pub content_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtifactEntry {
+    pub diff_id: String,
+    pub path: String,
+    pub content: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnverifiedEntry {
+    pub source: String,
+    pub path: String,
+    pub reason: String,
+    pub content_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotRecord {
+    pub verify_id: String,
+    pub snapshot_hash: String,
+    pub target_files: Vec<String>,
+    pub diffs: Vec<DiffEntry>,
+    pub artifacts: Vec<ArtifactEntry>,
+    pub unverified: Vec<UnverifiedEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExpectedVerdict {
+    Satisfied,
+    Missing,
+    Unauthorized,
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ActualVerdict {
+    Authorized,
+    Unauthorized,
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewExpectedItem {
+    pub id: String,
+    pub verdict: ExpectedVerdict,
+    #[serde(default)]
+    pub actual_ids: Vec<String>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewActualItem {
+    pub id: String,
+    pub description: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    #[serde(default)]
+    pub expected_ids: Vec<String>,
+    pub basis: Option<String>,
+    pub verdict: ActualVerdict,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProposalItem {
+    pub description: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FindingEntry {
+    Structured(StructuredFinding),
+    Text(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StructuredFinding {
+    pub issue: String,
+    #[serde(default)]
+    pub basis: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewFile {
+    pub snapshot: String,
+    #[serde(default)]
+    pub reviewer_session: Option<String>,
+    pub expected: Vec<ReviewExpectedItem>,
+    pub actual: Vec<ReviewActualItem>,
+    #[serde(default)]
+    pub proposals: Vec<ProposalItem>,
+    #[serde(default)]
+    pub findings: Vec<FindingEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComparisonRow {
+    pub expected: String,
+    pub actual: String,
+    pub proposal: String,
+    pub verdict: String,
+    pub expected_ref: Option<String>,
+    pub actual_ref: Option<String>,
+    pub evidence_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportFinding {
+    pub issue: String,
+    pub basis: String,
+    pub target: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportSummary {
+    pub expected: usize,
+    pub actual: usize,
+    pub satisfied: usize,
+    pub missing: usize,
+    pub unauthorized: usize,
+    pub unverified: usize,
+    pub proposals: usize,
+    pub result: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportData {
+    pub verify_id: String,
+    pub work_ref: Option<WorkRef>,
+    pub instruction: String,
+    pub specs: Vec<String>,
+    pub comparison: Vec<ComparisonRow>,
+    pub findings: Vec<ReportFinding>,
+    pub summary: ReportSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerificationBundle {
+    pub work: VerifyWorkRecord,
+    #[serde(default)]
+    pub snapshot: Option<SnapshotRecord>,
+    #[serde(default)]
+    pub review: Option<ReviewFile>,
+    #[serde(default)]
+    pub report: Option<ReportData>,
+    #[serde(default)]
+    pub report_markdown: Option<String>,
+}
+
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+pub fn write_bundle(path: &Path, bundle: &VerificationBundle) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let content = serde_json::to_string_pretty(bundle)?;
+    fs::write(path, format!("{content}\n"))?;
+    Ok(())
+}
+
+pub fn read_bundle(path: &Path) -> Result<VerificationBundle> {
+    let raw = fs::read_to_string(path).map_err(|e| {
+        GyumuError::NotFound(format!("verification bundle '{}': {e}", path.display()))
+    })?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+pub fn evaluate_review(
+    work: &VerifyWorkRecord,
+    saved_snapshot: &SnapshotRecord,
+    live_snapshot: &SnapshotRecord,
+    review: &ReviewFile,
+    verified_reviewer_id: &str,
+) -> (ReportData, bool, bool) {
+    let mut findings: Vec<ReportFinding> = Vec::new();
+    let mut passed = true;
+    let mut stale = false;
+
+    let mut satisfied_count: usize = 0;
+    let mut missing_count: usize = 0;
+    let mut unauthorized_count: usize = 0;
+    let mut unverified_count: usize = 0;
+
+    let imp = work.implementer_id.trim();
+    let rev = verified_reviewer_id.trim();
+    if imp.is_empty() || rev.is_empty() {
+        passed = false;
+        unverified_count += 1;
+        findings.push(ReportFinding {
+            issue: "Implementer または Reviewer のセッション識別情報が欠落しています".into(),
+            basis: "独立セッションによる検証が必須".into(),
+            target: "work / review".into(),
+            action: "Implementer とは別の独立 Reviewer セッションで検証を実行する".into(),
+        });
+    } else if imp == rev {
+        passed = false;
+        unverified_count += 1;
+        findings.push(ReportFinding {
+            issue: format!("Implementer と Reviewer のセッションが同一です ({imp})"),
+            basis: "同一セッションでの自己レビューは禁止".into(),
+            target: "work / review".into(),
+            action: "Implementer とは別の独立 Reviewer セッションで再検証する".into(),
+        });
+    }
+
+    if review.snapshot != saved_snapshot.snapshot_hash {
+        passed = false;
+        unverified_count += 1;
+        findings.push(ReportFinding {
+            issue: "review の snapshot ハッシュが collect 時のスナップショットと一致しません"
+                .into(),
+            basis: format!(
+                "expected={}, review={}",
+                saved_snapshot.snapshot_hash, review.snapshot
+            ),
+            target: "review.snapshot".into(),
+            action: "最新の snapshot に対して独立レビューを再実施する".into(),
+        });
+    }
+
+    if live_snapshot.snapshot_hash != saved_snapshot.snapshot_hash {
+        passed = false;
+        stale = true;
+        unverified_count += 1;
+        findings.push(ReportFinding {
+            issue: "検証後にスコープ内の成果物が変更されています（検証結果が失効しました）".into(),
+            basis: format!(
+                "collected={}, current={}",
+                saved_snapshot.snapshot_hash, live_snapshot.snapshot_hash
+            ),
+            target: work.baseline.workdir.clone(),
+            action: "gyumu verify collect を再実行し、更新された成果物を再レビューする".into(),
+        });
+    }
+
+    let expected_map: BTreeMap<&str, _> = work
+        .expected
+        .items
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let diff_map: BTreeMap<&str, _> = saved_snapshot
+        .diffs
+        .iter()
+        .map(|d| (d.id.as_str(), d))
+        .collect();
+
+    let mut actual_map: BTreeMap<&str, &ReviewActualItem> = BTreeMap::new();
+    for item in &review.actual {
+        if item.id.trim().is_empty() {
+            passed = false;
+            findings.push(ReportFinding {
+                issue: "review.actual に空の ID が含まれています".into(),
+                basis: "全 Actual 項目には一意な ID が必要".into(),
+                target: "review.actual".into(),
+                action: "一意な Actual ID を付与する".into(),
+            });
+            continue;
+        }
+        if actual_map.insert(item.id.as_str(), item).is_some() {
+            passed = false;
+            findings.push(ReportFinding {
+                issue: format!("review.actual に重複 ID が含まれています: {}", item.id),
+                basis: "Actual ID は一意である必要がある".into(),
+                target: format!("review.actual ({})", item.id),
+                action: "重複する Actual ID を修正する".into(),
+            });
+        }
+    }
+
+    let mut reviewed_expected_map: BTreeMap<&str, &ReviewExpectedItem> = BTreeMap::new();
+    for re in &review.expected {
+        if !expected_map.contains_key(re.id.as_str()) {
+            passed = false;
+            findings.push(ReportFinding {
+                issue: format!("不正な Expected 参照 ID が含まれています: {}", re.id),
+                basis: "保存済み work に存在しない Expected ID は参照できない".into(),
+                target: format!("review.expected ({})", re.id),
+                action: "保存済み work の Expected ID と一致させる".into(),
+            });
+            continue;
+        }
+        if reviewed_expected_map.insert(re.id.as_str(), re).is_some() {
+            passed = false;
+            findings.push(ReportFinding {
+                issue: format!("review.expected に重複 ID が含まれています: {}", re.id),
+                basis: "各 Expected 項目は 1 回のみ判定する".into(),
+                target: format!("review.expected ({})", re.id),
+                action: "重複する Expected 判定を解消する".into(),
+            });
+            continue;
+        }
+        for aid in &re.actual_ids {
+            if !actual_map.contains_key(aid.as_str()) {
+                passed = false;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "Expected '{}' が存在しない Actual ID '{}' を参照しています",
+                        re.id, aid
+                    ),
+                    basis: "review.actual に存在しない ID は参照できない".into(),
+                    target: format!("review.expected ({})", re.id),
+                    action: "存在する Actual ID へ修正する".into(),
+                });
+            }
+        }
+        match re.verdict {
+            ExpectedVerdict::Satisfied => satisfied_count += 1,
+            ExpectedVerdict::Missing => {
+                passed = false;
+                missing_count += 1;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "想定実装項目が未実装です: {} ({})",
+                        re.id,
+                        if re.reason.is_empty() {
+                            "missing"
+                        } else {
+                            re.reason.as_str()
+                        }
+                    ),
+                    basis: expected_map
+                        .get(re.id.as_str())
+                        .map(|e| e.basis.clone())
+                        .unwrap_or_default(),
+                    target: re.id.clone(),
+                    action: "指示された要求を実装し再検証する".into(),
+                });
+            }
+            ExpectedVerdict::Unauthorized => {
+                passed = false;
+                unauthorized_count += 1;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "想定実装項目に未承認の仕様が含まれています: {} ({})",
+                        re.id,
+                        if re.reason.is_empty() {
+                            "unauthorized"
+                        } else {
+                            re.reason.as_str()
+                        }
+                    ),
+                    basis: expected_map
+                        .get(re.id.as_str())
+                        .map(|e| e.basis.clone())
+                        .unwrap_or_default(),
+                    target: re.id.clone(),
+                    action: "未承認仕様の実装を取り除き、必要であれば Proposal へ分離する".into(),
+                });
+            }
+            ExpectedVerdict::Uncertain => {
+                passed = false;
+                unverified_count += 1;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "想定実装項目の検証が未確定です: {} ({})",
+                        re.id,
+                        if re.reason.is_empty() {
+                            "uncertain"
+                        } else {
+                            re.reason.as_str()
+                        }
+                    ),
+                    basis: expected_map
+                        .get(re.id.as_str())
+                        .map(|e| e.basis.clone())
+                        .unwrap_or_default(),
+                    target: re.id.clone(),
+                    action: "検証根拠を明確にして再検証する".into(),
+                });
+            }
+        }
+    }
+
+    for exp in &work.expected.items {
+        if !reviewed_expected_map.contains_key(exp.id.as_str()) {
+            passed = false;
+            unverified_count += 1;
+            findings.push(ReportFinding {
+                issue: format!("想定実装項目が検証結果に含まれていません: {}", exp.id),
+                basis: exp.basis.clone(),
+                target: exp.id.clone(),
+                action: "すべての想定実装項目を review で判定する".into(),
+            });
+        }
+    }
+
+    let mut covered_diffs: BTreeSet<&str> = BTreeSet::new();
+    for ra in &review.actual {
+        for did in &ra.evidence {
+            if !diff_map.contains_key(did.as_str()) {
+                passed = false;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "Actual '{}' が存在しない差分 ID '{}' を参照しています",
+                        ra.id, did
+                    ),
+                    basis: "保存済み snapshot に存在しない差分 ID は参照できない".into(),
+                    target: format!("review.actual ({})", ra.id),
+                    action: "有効な差分 ID へ修正する".into(),
+                });
+            } else {
+                covered_diffs.insert(did.as_str());
+            }
+        }
+        for eid in &ra.expected_ids {
+            if !expected_map.contains_key(eid.as_str()) {
+                passed = false;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "Actual '{}' が存在しない Expected ID '{}' を参照しています",
+                        ra.id, eid
+                    ),
+                    basis: "保存済み work に存在しない Expected ID は参照できない".into(),
+                    target: format!("review.actual ({})", ra.id),
+                    action: "有効な Expected ID へ修正する".into(),
+                });
+            }
+        }
+        let target_label = if ra.evidence.is_empty() {
+            ra.id.clone()
+        } else {
+            format!("{} ({})", ra.id, ra.evidence.join(", "))
+        };
+        match ra.verdict {
+            ActualVerdict::Authorized => {}
+            ActualVerdict::Unauthorized => {
+                passed = false;
+                unauthorized_count += 1;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "未承認の変更が含まれています: {} - {}",
+                        ra.id, ra.description
+                    ),
+                    basis: ra
+                        .basis
+                        .clone()
+                        .unwrap_or_else(|| "指示原本および対象仕様に根拠なし".into()),
+                    target: target_label,
+                    action: "未承認の変更を削除し、改善案であれば Proposal へ分離する".into(),
+                });
+            }
+            ActualVerdict::Uncertain => {
+                passed = false;
+                unverified_count += 1;
+                findings.push(ReportFinding {
+                    issue: format!(
+                        "実実装項目の適合性が未確定です: {} - {}",
+                        ra.id, ra.description
+                    ),
+                    basis: ra.basis.clone().unwrap_or_else(|| "根拠未確定".into()),
+                    target: target_label,
+                    action: "根拠を確認して独立レビューを再実施する".into(),
+                });
+            }
+        }
+    }
+
+    for d in &saved_snapshot.diffs {
+        if !covered_diffs.contains(d.id.as_str()) {
+            passed = false;
+            unverified_count += 1;
+            findings.push(ReportFinding {
+                issue: format!("未検証の差分が存在します: {} ({})", d.id, d.path),
+                basis: "全差分が review.actual.evidence で検証される必要がある".into(),
+                target: format!("{} ({})", d.id, d.path),
+                action: "該当差分を Actual 項目として抽出し適合性を判定する".into(),
+            });
+        }
+    }
+
+    for u in &saved_snapshot.unverified {
+        passed = false;
+        unverified_count += 1;
+        findings.push(ReportFinding {
+            issue: format!("未検証の成果物が存在します: {} ({})", u.path, u.reason),
+            basis: "意味的な確認が困難または取得できない成果物は未検証として扱う".into(),
+            target: u.path.clone(),
+            action: "未検証対象を確認し、不要であれば除外・削除する".into(),
+        });
+    }
+
+    for entry in &review.findings {
+        passed = false;
+        match entry {
+            FindingEntry::Structured(sf) => findings.push(ReportFinding {
+                issue: sf.issue.clone(),
+                basis: sf.basis.clone(),
+                target: sf.target.clone(),
+                action: sf.action.clone(),
+            }),
+            FindingEntry::Text(text) => findings.push(ReportFinding {
+                issue: text.clone(),
+                basis: "Reviewer finding".into(),
+                target: "-".into(),
+                action: "指摘事項を修正し再検証する".into(),
+            }),
+        }
+    }
+
+    let mut comparison: Vec<ComparisonRow> = Vec::new();
+    let mut linked_actual_ids: BTreeSet<&str> = BTreeSet::new();
+    for exp in &work.expected.items {
+        let rev_exp = reviewed_expected_map.get(exp.id.as_str()).copied();
+        let expected_cell = format!("[{}] {} (basis: {})", exp.id, exp.description, exp.basis);
+        let (actual_cell, actual_ref, evidence_refs, verdict_str) = match rev_exp {
+            Some(re) => {
+                let mut actual_parts = Vec::new();
+                let mut ev_refs = Vec::new();
+                let mut first_actual_ref = None;
+                for aid in &re.actual_ids {
+                    if let Some(ra) = actual_map.get(aid.as_str()) {
+                        linked_actual_ids.insert(ra.id.as_str());
+                        if first_actual_ref.is_none() {
+                            first_actual_ref = Some(ra.id.clone());
+                        }
+                        for ev in &ra.evidence {
+                            if !ev_refs.contains(ev) {
+                                ev_refs.push(ev.clone());
+                            }
+                        }
+                        let ev_suffix = if ra.evidence.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" [{}]", ra.evidence.join(", "))
+                        };
+                        actual_parts.push(format!("[{}] {}{}", ra.id, ra.description, ev_suffix));
+                    }
+                }
+                let actual_text = if actual_parts.is_empty() {
+                    if re.verdict == ExpectedVerdict::Missing {
+                        "未実施".to_string()
+                    } else {
+                        "-".to_string()
+                    }
+                } else {
+                    actual_parts.join("; ")
+                };
+                let verdict = match re.verdict {
+                    ExpectedVerdict::Satisfied => "PASS",
+                    ExpectedVerdict::Missing => "MISSING",
+                    ExpectedVerdict::Unauthorized => "UNAUTHORIZED",
+                    ExpectedVerdict::Uncertain => "UNVERIFIED",
+                };
+                (actual_text, first_actual_ref, ev_refs, verdict.to_string())
+            }
+            None => ("未検証".into(), None, Vec::new(), "UNVERIFIED".into()),
+        };
+        comparison.push(ComparisonRow {
+            expected: expected_cell,
+            actual: actual_cell,
+            proposal: "-".into(),
+            verdict: verdict_str,
+            expected_ref: Some(exp.id.clone()),
+            actual_ref,
+            evidence_refs,
+        });
+    }
+
+    for ra in &review.actual {
+        if linked_actual_ids.contains(ra.id.as_str()) && ra.verdict == ActualVerdict::Authorized {
+            continue;
+        }
+        let ev_suffix = if ra.evidence.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", ra.evidence.join(", "))
+        };
+        comparison.push(ComparisonRow {
+            expected: if ra.expected_ids.is_empty() {
+                "-".into()
+            } else {
+                ra.expected_ids.join(", ")
+            },
+            actual: format!("[{}] {}{}", ra.id, ra.description, ev_suffix),
+            proposal: "-".into(),
+            verdict: match ra.verdict {
+                ActualVerdict::Authorized => "PASS",
+                ActualVerdict::Unauthorized => "UNAUTHORIZED",
+                ActualVerdict::Uncertain => "UNVERIFIED",
+            }
+            .to_string(),
+            expected_ref: ra.expected_ids.first().cloned(),
+            actual_ref: Some(ra.id.clone()),
+            evidence_refs: ra.evidence.clone(),
+        });
+    }
+
+    for prop in &review.proposals {
+        let proposal_cell = if prop.reason.trim().is_empty() {
+            prop.description.clone()
+        } else {
+            format!("{} ({})", prop.description, prop.reason)
+        };
+        comparison.push(ComparisonRow {
+            expected: "-".into(),
+            actual: "-".into(),
+            proposal: proposal_cell,
+            verdict: "PROPOSED".into(),
+            expected_ref: None,
+            actual_ref: None,
+            evidence_refs: Vec::new(),
+        });
+    }
+
+    let summary = ReportSummary {
+        expected: work.expected.items.len(),
+        actual: review.actual.len(),
+        satisfied: satisfied_count,
+        missing: missing_count,
+        unauthorized: unauthorized_count,
+        unverified: unverified_count,
+        proposals: review.proposals.len(),
+        result: if passed { "PASS".into() } else { "FAIL".into() },
+    };
+
+    let report = ReportData {
+        verify_id: work.verify_id.clone(),
+        work_ref: work.work_ref.clone(),
+        instruction: work.instruction.clone(),
+        specs: work.specs.iter().map(|s| s.path.clone()).collect(),
+        comparison,
+        findings,
+        summary,
+    };
+
+    (report, passed, stale)
+}
