@@ -18,6 +18,42 @@ test("embedded JavaScript parses under the page's nonce", () => {
   assert.doesNotMatch(page, /<[a-z][^>]*\sstyle\s*=\s*["']/i);
 });
 
+test("Persona model combobox escapes discovered defaults, model IDs, labels, and manual input", () => {
+  assert.doesNotMatch(script, /gpt-5\.3-codex|gpt-5\.2-codex|gemini-3-pro|gemini-3-flash/);
+  assert.match(script, /request\("\/api\/providers\/models"\)/);
+  const escapeSource = script.slice(script.indexOf("const escape ="), script.indexOf("let socket;"));
+  const comboSource = script.slice(script.indexOf("function modelCombobox("), script.indexOf("function agentsScreen("));
+  const combobox = runInNewContext(escapeSource + comboSource + "\nmodelCombobox;", {
+    action: () => "",
+    utilityIcon: () => "",
+    providerModels: {
+      codex: {
+        default_model: "gpt-6.2-sol",
+        models: [
+          { id: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+          { id: 'model"<&', label: "<img src=x>" },
+          { id: "id-only" }
+        ]
+      },
+      agy: { default_model: 'Gemini 4 Neon (High) "<&', models: [] }
+    }
+  });
+  const defaults = combobox("codex", "");
+  assert.match(defaults, /placeholder="既定モデル \(gpt-6\.2-sol\)"/);
+  assert.match(defaults, /data-value="" aria-selected="true">既定モデル \(gpt-6\.2-sol\)<\/button>/);
+  assert.match(defaults, /data-value="gpt-6\.2-sol" aria-selected="false">gpt-6\.2-sol · GPT-6\.2-Sol<\/button>/);
+  assert.match(defaults, /data-value="id-only" aria-selected="false">id-only<\/button>/);
+
+  const selected = combobox("codex", 'model"<&');
+  assert.match(selected, /data-value="model&quot;&lt;&amp;" aria-selected="true">model&quot;&lt;&amp; · &lt;img src=x&gt;<\/button>/);
+  assert.doesNotMatch(selected, /<img/);
+  const manual = combobox("agy", 'custom"<&');
+  assert.match(manual, /id="model" autocomplete="off" value="custom&quot;&lt;&amp;"/);
+  assert.match(manual, /placeholder="既定モデル \(Gemini 4 Neon \(High\) &quot;&lt;&amp;\)"/);
+  assert.match(manual, /data-value="" aria-selected="false">既定モデル \(Gemini 4 Neon \(High\) &quot;&lt;&amp;\)<\/button>/);
+  assert.match(combobox("claude", ""), /placeholder="既定モデル"/);
+});
+
 const markdownSource = script.slice(script.indexOf("function markdownEscape"), script.indexOf("const workbench ="));
 const { renderMarkdown, renderMermaidSvg } = runInNewContext(
   markdownSource + "\n({ renderMarkdown, renderMermaidSvg });");

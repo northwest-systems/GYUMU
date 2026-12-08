@@ -17,6 +17,71 @@ const CONNECTION_TOKEN: &str = "fixture-connection-a97aa0";
 const UI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[test]
+fn provider_model_catalog_requires_authentication_and_reads_local_cli_files() {
+    let fixture = tempfile::tempdir().unwrap();
+    let codex = fixture.path().join("codex");
+    let gemini = fixture.path().join("gemini");
+    let claude = fixture.path().join("claude");
+    fs::create_dir(&codex).unwrap();
+    fs::create_dir_all(gemini.join("antigravity-cli")).unwrap();
+    fs::create_dir(&claude).unwrap();
+    fs::write(codex.join("config.toml"), "model = 'gpt-6.2-sol'").unwrap();
+    fs::write(
+        codex.join("models_cache.json"),
+        r#"{"models":[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","visibility":"list","priority":1}]}"#,
+    )
+    .unwrap();
+    let gemini_settings = gemini.join("antigravity-cli/settings.json");
+    fs::write(&gemini_settings, r#"{"model":"Gemini 4 Neon (High)"}"#).unwrap();
+    fs::write(claude.join("settings.json"), r#"{"model":"custom-claude"}"#).unwrap();
+    let server = Server::start_with_env(
+        false,
+        None,
+        &[
+            ("GYUMU_CODEX_HOME", codex.to_str().unwrap()),
+            ("CODEX_HOME", fixture.path().to_str().unwrap()),
+            ("GYUMU_GEMINI_HOME", gemini.to_str().unwrap()),
+            ("GYUMU_CLAUDE_HOME", claude.to_str().unwrap()),
+        ],
+    );
+    let path = "/api/providers/models";
+    let (status, _, _) = server.raw_exchange(&format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+        server.authority
+    ));
+    assert_eq!(status, 401);
+    assert_eq!(
+        server.ok("GET", path, None),
+        json!({
+            "providers": {
+                "codex": {
+                    "default_model":"gpt-6.2-sol",
+                    "models":[{"id":"gpt-6.2-sol","label":"GPT-6.2-Sol"}]
+                },
+                "agy": {
+                    "default_model":"Gemini 4 Neon (High)",
+                    "models":[{"id":"Gemini 4 Neon (High)","label":"Gemini 4 Neon (High)"}]
+                },
+                "claude": {
+                    "default_model":"custom-claude",
+                    "models":[
+                        {"id":"custom-claude","label":"custom-claude"},
+                        {"id":"sonnet","label":"sonnet"},
+                        {"id":"opus","label":"opus"},
+                        {"id":"haiku","label":"haiku"}
+                    ]
+                }
+            }
+        })
+    );
+    fs::write(&gemini_settings, r#"{"model":{"name":"updated-gemini"}}"#).unwrap();
+    assert_eq!(
+        server.ok("GET", path, None)["providers"]["agy"]["default_model"],
+        "updated-gemini"
+    );
+}
+
+#[test]
 fn workbench_files_use_the_team_root_and_require_authentication() {
     let telemetry = tempfile::tempdir().unwrap();
     fs::write(

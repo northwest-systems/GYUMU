@@ -1,5 +1,6 @@
 mod files;
 mod lsp;
+mod models;
 mod pty_hub;
 mod pty_tmux;
 mod server_info;
@@ -781,6 +782,9 @@ fn handle(
     }
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/shells") => return Ok(Some(Response::json("200 OK", pty_hub.shells()))),
+        ("GET", "/api/providers/models") => {
+            return Ok(Some(Response::json("200 OK", models::discover())));
+        }
         ("GET", "/api/health") => {
             let (active, tmux) = pty_hub.counts();
             let ok = !shutdown::Shutdown.requested();
