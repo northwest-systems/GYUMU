@@ -14,7 +14,7 @@ use crate::lifecycle::{
 };
 use crate::memory::{MemoryStatus, ProposeMemoryRequest};
 use crate::runtime::{
-    GyumuRuntime, VerifyBeginRequest, VerifyReviewRequest, VerifySubmitRequest,
+    GyumuRuntime, VerifyAmendRequest, VerifyBeginRequest, VerifyReviewRequest, VerifySubmitRequest,
     render_verification_report_json,
 };
 use crate::verify::ProposalItem;
@@ -224,7 +224,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: SlotsAction,
     },
-    /// Integrated FIDEL fidelity verification (begin / collect / review / submit / wait / show / cancel)
+    /// Integrated FIDEL fidelity verification (begin / amend / collect / review / submit / wait / show / cancel)
     Verify {
         #[command(subcommand)]
         action: VerifyAction,
@@ -407,6 +407,28 @@ pub enum VerifyAction {
         /// Non-Git text artifact(s) to track (repeatable)
         #[arg(long = "artifact")]
         artifacts: Vec<String>,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append a user-directed mid-work requirement addition or change without overwriting history
+    Amend {
+        verify_id: String,
+        /// Verbatim user amendment/addition instruction file (required)
+        #[arg(long)]
+        instruction: PathBuf,
+        /// Additional expected.json items (IDs must be new and unique)
+        #[arg(long)]
+        expected: Option<PathBuf>,
+        /// Mark an active Expected ID as superseded by this amendment (repeatable)
+        #[arg(long = "supersede")]
+        supersedes: Vec<String>,
+        /// Expand Git --path scope for scoped verifications (repeatable)
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// Additional official specification file(s) to snapshot (repeatable)
+        #[arg(long = "spec")]
+        specs: Vec<PathBuf>,
         /// Output JSON
         #[arg(long)]
         json: bool,
@@ -1656,6 +1678,36 @@ fn run_verify(rt: &GyumuRuntime, action: VerifyAction) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&res)?);
             } else {
                 println!("{}", res.verify_id);
+            }
+        }
+        VerifyAction::Amend {
+            verify_id,
+            instruction,
+            expected,
+            supersedes,
+            paths,
+            specs,
+            json: as_json,
+        } => {
+            let res = rt.verify_amend(VerifyAmendRequest {
+                verify_id,
+                instruction_file: Some(instruction),
+                instruction_text: None,
+                expected_file: expected,
+                supersede_ids: supersedes,
+                scope_paths: paths,
+                spec_files: specs,
+            })?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "Amended {} ({}): active_expected={}, superseded={}",
+                    res.verify_id,
+                    res.amendment_id,
+                    res.active_expected,
+                    res.superseded.len()
+                );
             }
         }
         VerifyAction::Collect {

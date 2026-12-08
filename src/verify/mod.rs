@@ -224,6 +224,21 @@ pub struct BaselineState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AmendmentRecord {
+    pub id: String,
+    pub instruction: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_expected: Vec<ExpectedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub superseded_expected_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_scope_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_specs: Vec<SpecDocument>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerifyWorkRecord {
     pub verify_id: String,
     pub work_scope: String,
@@ -237,6 +252,36 @@ pub struct VerifyWorkRecord {
     pub target_artifacts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scope_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amendments: Vec<AmendmentRecord>,
+}
+
+impl VerifyWorkRecord {
+    pub fn all_expected_items(&self) -> Vec<&ExpectedItem> {
+        let mut items: Vec<&ExpectedItem> = self.expected.items.iter().collect();
+        for amend in &self.amendments {
+            items.extend(amend.added_expected.iter());
+        }
+        items
+    }
+
+    pub fn superseded_map(&self) -> BTreeMap<&str, &str> {
+        let mut map = BTreeMap::new();
+        for amend in &self.amendments {
+            for id in &amend.superseded_expected_ids {
+                map.insert(id.as_str(), amend.id.as_str());
+            }
+        }
+        map
+    }
+
+    pub fn active_expected_items(&self) -> Vec<&ExpectedItem> {
+        let superseded = self.superseded_map();
+        self.all_expected_items()
+            .into_iter()
+            .filter(|item| !superseded.contains_key(item.id.as_str()))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,6 +433,8 @@ pub struct ReportData {
     pub verify_id: String,
     pub work_ref: Option<WorkRef>,
     pub instruction: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amendments: Vec<AmendmentRecord>,
     pub specs: Vec<String>,
     pub comparison: Vec<ComparisonRow>,
     pub findings: Vec<ReportFinding>,
@@ -497,11 +544,13 @@ pub fn evaluate_review(
         });
     }
 
-    let expected_map: BTreeMap<&str, _> = work
-        .expected
-        .items
+    let all_expected = work.all_expected_items();
+    let superseded_map = work.superseded_map();
+    let active_expected = work.active_expected_items();
+
+    let expected_map: BTreeMap<&str, _> = all_expected
         .iter()
-        .map(|item| (item.id.as_str(), item))
+        .map(|item| (item.id.as_str(), *item))
         .collect();
     let diff_map: BTreeMap<&str, _> = saved_snapshot
         .diffs
@@ -636,7 +685,7 @@ pub fn evaluate_review(
         }
     }
 
-    for exp in &work.expected.items {
+    for exp in &active_expected {
         if !reviewed_expected_map.contains_key(exp.id.as_str()) {
             passed = false;
             unverified_count += 1;
@@ -644,7 +693,7 @@ pub fn evaluate_review(
                 issue: format!("想定実装項目が検証結果に含まれていません: {}", exp.id),
                 basis: exp.basis.clone(),
                 target: exp.id.clone(),
-                action: "すべての想定実装項目を review で判定する".into(),
+                action: "すべての有効な想定実装項目を review で判定する".into(),
             });
         }
     }
@@ -764,9 +813,26 @@ pub fn evaluate_review(
 
     let mut comparison: Vec<ComparisonRow> = Vec::new();
     let mut linked_actual_ids: BTreeSet<&str> = BTreeSet::new();
-    for exp in &work.expected.items {
+    for exp in &all_expected {
         let rev_exp = reviewed_expected_map.get(exp.id.as_str()).copied();
         let expected_cell = format!("[{}] {} (basis: {})", exp.id, exp.description, exp.basis);
+        if let Some(amd_id) = superseded_map.get(exp.id.as_str()) {
+            let verdict = if rev_exp.is_some_and(|re| re.verdict == ExpectedVerdict::Unauthorized) {
+                "UNAUTHORIZED".to_string()
+            } else {
+                format!("SUPERSEDED ({amd_id})")
+            };
+            comparison.push(ComparisonRow {
+                expected: expected_cell,
+                actual: "-".into(),
+                proposal: "-".into(),
+                verdict,
+                expected_ref: Some(exp.id.clone()),
+                actual_ref: None,
+                evidence_refs: Vec::new(),
+            });
+            continue;
+        }
         let (actual_cell, actual_ref, evidence_refs, verdict_str) = match rev_exp {
             Some(re) => {
                 let mut actual_parts = Vec::new();
@@ -868,7 +934,7 @@ pub fn evaluate_review(
     }
 
     let summary = ReportSummary {
-        expected: work.expected.items.len(),
+        expected: active_expected.len(),
         actual: review.actual.len(),
         satisfied: satisfied_count,
         missing: missing_count,
@@ -878,11 +944,21 @@ pub fn evaluate_review(
         result: if passed { "PASS".into() } else { "FAIL".into() },
     };
 
+    let mut specs: Vec<String> = work.specs.iter().map(|s| s.path.clone()).collect();
+    for amend in &work.amendments {
+        for s in &amend.added_specs {
+            if !specs.contains(&s.path) {
+                specs.push(s.path.clone());
+            }
+        }
+    }
+
     let report = ReportData {
         verify_id: work.verify_id.clone(),
         work_ref: work.work_ref.clone(),
         instruction: work.instruction.clone(),
-        specs: work.specs.iter().map(|s| s.path.clone()).collect(),
+        amendments: work.amendments.clone(),
+        specs,
         comparison,
         findings,
         summary,

@@ -95,6 +95,9 @@ gyumu slots context block --reason-file reason.md --unblock "認証トークン�
 # 1. 作業前に指示原本・Expected・スコープ内ベースラインを固定
 VERIFY_ID=$(gyumu verify begin --path src/target.rs)
 
+# 途中でユーザーから要件追加・仕様変更があった場合（元の履歴を保持して追記）
+gyumu verify amend "$VERIFY_ID" --instruction /tmp/amend.md --expected /tmp/amend-expected.json --supersede E-001 --path src/extra.rs --json
+
 # 2. 指示範囲のみ実装後、スコープ内の実差分を収集
 gyumu verify collect "$VERIFY_ID" --json
 

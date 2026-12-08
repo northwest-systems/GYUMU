@@ -6,7 +6,7 @@ use gyumu::core::{
 };
 use gyumu::lifecycle::FinishRequest;
 use gyumu::profile::FidelityGate;
-use gyumu::runtime::{GyumuRuntime, VerifyBeginRequest, VerifySubmitRequest};
+use gyumu::runtime::{GyumuRuntime, VerifyAmendRequest, VerifyBeginRequest, VerifySubmitRequest};
 use gyumu::verify::{VerifyStatus, read_bundle};
 use serde_json::json;
 use std::fs;
@@ -657,4 +657,197 @@ fn ttj_2_0_0_verify_and_finish_registers_artifact_and_proposal_findings() {
     );
     assert_eq!(items[0]["record"]["kind"], "proposal");
     assert_eq!(items[0]["record"]["summary"], "Add const for default value");
+}
+
+#[test]
+fn verify_amend_preserves_history_invalidates_prior_pass_and_passes_after_recheck() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let data = tmp.path().join("data");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    init_git_repo(&repo);
+    fs::write(repo.join("src/extra.rs"), "pub fn extra() -> i32 { 0 }\n").unwrap();
+    run_git(&repo, &["add", "src/extra.rs"]);
+    run_git(&repo, &["commit", "-m", "add extra.rs"]);
+
+    let rt = GyumuRuntime::init_with_backend(&repo, Some(&data), Some("local")).unwrap();
+    set_fidelity_gate(&rt, FidelityGate::Require);
+
+    let scope = WorkScopeId::generate();
+    let impl_id = seed_individual(&rt, "gym-001", &scope, &repo, None);
+    let rev_id = seed_individual(&rt, "gym-002", &scope, &repo, None);
+
+    rt.set_context(
+        &impl_id,
+        SetWorkRequest {
+            work_scope: scope,
+            individual_id: Some(impl_id.clone()),
+            objective: "Initial scoped work".into(),
+            criteria: vec!["src/target.rs returns 10".into()],
+            constraints: vec![],
+            paths: vec!["src/target.rs".into()],
+            exclusions: vec![],
+            instructions: None,
+            artifact_refs: vec![],
+            knowledge_refs: vec![],
+        },
+        None,
+    )
+    .unwrap();
+
+    let begun = rt
+        .verify_begin(VerifyBeginRequest {
+            implementer_id: impl_id.clone(),
+            scope_paths: vec![],
+            instruction_file: None,
+            instruction_text: None,
+            expected_file: None,
+            spec_files: vec![],
+            artifact_paths: vec![],
+            workdir_override: None,
+        })
+        .unwrap();
+
+    fs::write(repo.join("src/target.rs"), "pub fn value() -> i32 { 10 }\n").unwrap();
+    let col1 = rt.verify_collect(&begun.verify_id, &[]).unwrap();
+    let rev_path = tmp.path().join("review-amend.json");
+    fs::write(
+        &rev_path,
+        serde_json::to_string_pretty(&json!({
+            "snapshot": col1.snapshot_hash,
+            "expected": [{"id": "E-001", "verdict": "satisfied", "actual_ids": ["A-001"]}],
+            "actual": [{
+                "id": "A-001",
+                "description": "Updated src/target.rs to 10",
+                "evidence": ["D-001"],
+                "expected_ids": ["E-001"],
+                "basis": "E-001",
+                "verdict": "authorized"
+            }],
+            "proposals": [],
+            "findings": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        rt.verify_submit(VerifySubmitRequest {
+            verify_id: begun.verify_id.clone(),
+            review_file: rev_path.clone(),
+            caller_individual_id: Some(rev_id.clone()),
+            caller_generation: Some(1),
+            allow_operator_review: false,
+            operator_label: None,
+        })
+        .unwrap()
+        .passed
+    );
+
+    // Mid-work user change: change target.rs to 20 and add extra.rs -> amend invalidates prior PASS!
+    let amend_exp = tmp.path().join("amend-expected.json");
+    fs::write(
+        &amend_exp,
+        serde_json::to_string_pretty(&json!({
+            "items": [
+                {
+                    "id": "E-002",
+                    "description": "src/target.rs returns 20",
+                    "basis": "user amendment",
+                    "verification": "diff check"
+                },
+                {
+                    "id": "E-003",
+                    "description": "src/extra.rs returns 99",
+                    "basis": "user amendment",
+                    "verification": "diff check"
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let amended = rt
+        .verify_amend(VerifyAmendRequest {
+            verify_id: begun.verify_id.clone(),
+            instruction_file: None,
+            instruction_text: Some(
+                "User update: change value() to 20 and update src/extra.rs to 99".into(),
+            ),
+            expected_file: Some(amend_exp),
+            supersede_ids: vec!["E-001".into()],
+            scope_paths: vec!["src/extra.rs".into()],
+            spec_files: vec![],
+        })
+        .unwrap();
+    assert_eq!(amended.amendment_id, "AMD-001");
+    assert_eq!(amended.active_expected, 2);
+    assert_eq!(amended.scope_paths, vec!["src/extra.rs", "src/target.rs"]);
+
+    // Prior PASS was invalidated -> finish MUST fail under fidelity_gate=require!
+    assert!(
+        rt.finish_context(
+            &impl_id,
+            FinishRequest {
+                operation_id: Some(OperationId::parse("fin-amend-1").unwrap()),
+                status: Some(WorkState::Completed),
+                summary: "Premature finish".into(),
+                evidence: vec!["old pass".into()],
+                artifact_refs: vec![],
+                stop_ai: false,
+            },
+        )
+        .is_err()
+    );
+
+    // Apply amended work, re-collect, re-review -> PASS & finish succeeds!
+    fs::write(repo.join("src/target.rs"), "pub fn value() -> i32 { 20 }\n").unwrap();
+    fs::write(repo.join("src/extra.rs"), "pub fn extra() -> i32 { 99 }\n").unwrap();
+    let col2 = rt.verify_collect(&begun.verify_id, &[]).unwrap();
+    assert_eq!(col2.diffs, 2);
+    fs::write(
+        &rev_path,
+        serde_json::to_string_pretty(&json!({
+            "snapshot": col2.snapshot_hash,
+            "expected": [
+                {"id": "E-002", "verdict": "satisfied", "actual_ids": ["A-001"]},
+                {"id": "E-003", "verdict": "satisfied", "actual_ids": ["A-002"]}
+            ],
+            "actual": [
+                {"id": "A-001", "description": "target.rs -> 20", "evidence": ["D-002"], "expected_ids": ["E-002"], "basis": "E-002", "verdict": "authorized"},
+                {"id": "A-002", "description": "extra.rs -> 99", "evidence": ["D-001"], "expected_ids": ["E-003"], "basis": "E-003", "verdict": "authorized"}
+            ],
+            "proposals": [],
+            "findings": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let checked = rt
+        .verify_submit(VerifySubmitRequest {
+            verify_id: begun.verify_id.clone(),
+            review_file: rev_path,
+            caller_individual_id: Some(rev_id),
+            caller_generation: Some(1),
+            allow_operator_review: false,
+            operator_label: None,
+        })
+        .unwrap();
+    assert!(checked.passed);
+    assert!(checked.report_markdown.contains("## Amendments"));
+    assert!(checked.report_markdown.contains("SUPERSEDED (AMD-001)"));
+
+    rt.finish_context(
+        &impl_id,
+        FinishRequest {
+            operation_id: Some(OperationId::parse("fin-amend-1").unwrap()),
+            status: Some(WorkState::Completed),
+            summary: "Completed after amendment".into(),
+            evidence: vec!["FIDEL PASS after AMD-001".into()],
+            artifact_refs: vec![],
+            stop_ai: false,
+        },
+    )
+    .unwrap();
 }

@@ -21,6 +21,32 @@ pub fn render_markdown(report: &ReportData) -> String {
     out.push_str(report.instruction.trim_end());
     out.push_str("\n\n");
 
+    if !report.amendments.is_empty() {
+        out.push_str("## Amendments\n\n");
+        for amend in &report.amendments {
+            out.push_str(&format!("### {}\n\n", amend.id));
+            out.push_str(amend.instruction.trim_end());
+            out.push_str("\n\n");
+            if !amend.added_expected.is_empty() {
+                let ids: Vec<&str> = amend.added_expected.iter().map(|i| i.id.as_str()).collect();
+                out.push_str(&format!("- Added Expected: {}\n", ids.join(", ")));
+            }
+            if !amend.superseded_expected_ids.is_empty() {
+                out.push_str(&format!(
+                    "- Superseded Expected: {}\n",
+                    amend.superseded_expected_ids.join(", ")
+                ));
+            }
+            if !amend.added_scope_paths.is_empty() {
+                out.push_str(&format!(
+                    "- Added Scope Paths: {}\n",
+                    amend.added_scope_paths.join(", ")
+                ));
+            }
+            out.push('\n');
+        }
+    }
+
     out.push_str("## Comparison\n\n");
     out.push_str("| Expected | Actual | Proposal | Verdict |\n");
     out.push_str("| --- | --- | --- | --- |\n");

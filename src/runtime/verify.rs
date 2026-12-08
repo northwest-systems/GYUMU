@@ -1,6 +1,7 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -14,9 +15,9 @@ use crate::lifecycle::StartLlmRequest;
 use crate::profile::FidelityGate;
 use crate::runtime::GyumuRuntime;
 use crate::verify::{
-    ExpectedFile, ProposalItem, ReportData, ReviewFile, SpecDocument, VerificationBundle,
-    VerificationRow, VerifyStatus, VerifyWorkRecord, assemble_instruction, evaluate_review,
-    read_bundle, report, snapshot, write_bundle,
+    AmendmentRecord, ExpectedFile, ProposalItem, ReportData, ReviewFile, SpecDocument,
+    VerificationBundle, VerificationRow, VerifyStatus, VerifyWorkRecord, assemble_instruction,
+    evaluate_review, read_bundle, report, snapshot, write_bundle,
 };
 
 #[derive(Debug, Clone)]
@@ -40,6 +41,27 @@ pub struct VerifyBeginResult {
     pub implementer_generation: u32,
     pub scope_paths: Vec<String>,
     pub expected_count: usize,
+    pub bundle_path: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerifyAmendRequest {
+    pub verify_id: String,
+    pub instruction_file: Option<PathBuf>,
+    pub instruction_text: Option<String>,
+    pub expected_file: Option<PathBuf>,
+    pub supersede_ids: Vec<String>,
+    pub scope_paths: Vec<String>,
+    pub spec_files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyAmendResult {
+    pub verify_id: String,
+    pub amendment_id: String,
+    pub active_expected: usize,
+    pub superseded: Vec<String>,
+    pub scope_paths: Vec<String>,
     pub bundle_path: String,
 }
 
@@ -201,6 +223,7 @@ impl GyumuRuntime {
             baseline,
             target_artifacts,
             scope_paths: resolved_scope_paths.clone(),
+            amendments: Vec::new(),
         };
         let bundle = VerificationBundle {
             work: work_record,
@@ -248,6 +271,172 @@ impl GyumuRuntime {
             scope_paths: resolved_scope_paths,
             expected_count: expected.items.len(),
             bundle_path,
+        })
+    }
+
+    pub fn verify_amend(&self, req: VerifyAmendRequest) -> Result<VerifyAmendResult> {
+        let mut row = self
+            .store
+            .get_verification(&req.verify_id)?
+            .ok_or_else(|| GyumuError::NotFound(format!("verification '{}'", req.verify_id)))?;
+        if row.status == VerifyStatus::Canceled {
+            return Err(GyumuError::Conflict(format!(
+                "cannot amend canceled verification '{}'",
+                req.verify_id
+            )));
+        }
+        if req.expected_file.is_none()
+            && req.supersede_ids.is_empty()
+            && req.scope_paths.is_empty()
+            && req.spec_files.is_empty()
+        {
+            return Err(GyumuError::InvalidArgument(
+                "verify amend requires at least one of --expected, --supersede, --path, or --spec"
+                    .into(),
+            ));
+        }
+
+        let instruction = match (&req.instruction_file, &req.instruction_text) {
+            (Some(path), _) => fs::read_to_string(path)?,
+            (None, Some(text)) => text.clone(),
+            (None, None) => {
+                return Err(GyumuError::InvalidArgument(
+                    "verify amend requires --instruction <FILE>".into(),
+                ));
+            }
+        };
+        if instruction.trim().is_empty() {
+            return Err(GyumuError::InvalidArgument(
+                "amendment instruction must not be empty".into(),
+            ));
+        }
+
+        let bundle_file = PathBuf::from(&row.bundle_path);
+        let mut bundle = read_bundle(&bundle_file)?;
+
+        let existing_ids: HashSet<String> = bundle
+            .work
+            .all_expected_items()
+            .into_iter()
+            .map(|item| item.id.clone())
+            .collect();
+        let active_ids: HashSet<String> = bundle
+            .work
+            .active_expected_items()
+            .into_iter()
+            .map(|item| item.id.clone())
+            .collect();
+
+        let added_expected = if let Some(exp_path) = &req.expected_file {
+            let raw = fs::read_to_string(exp_path)?;
+            let parsed: ExpectedFile = serde_json::from_str(&raw)?;
+            parsed.validate()?;
+            for item in &parsed.items {
+                if existing_ids.contains(&item.id) {
+                    return Err(GyumuError::InvalidArgument(format!(
+                        "amendment expected item '{}' already exists; use a new ID and --supersede if replacing",
+                        item.id
+                    )));
+                }
+            }
+            parsed.items
+        } else {
+            Vec::new()
+        };
+
+        let mut dedup_supersede = Vec::new();
+        let mut seen_sup = HashSet::new();
+        for id in req.supersede_ids {
+            if !active_ids.contains(&id) {
+                return Err(GyumuError::InvalidArgument(format!(
+                    "cannot supersede '{id}': not an active Expected ID"
+                )));
+            }
+            if seen_sup.insert(id.clone()) {
+                dedup_supersede.push(id);
+            }
+        }
+
+        let added_scope_paths = if !req.scope_paths.is_empty() {
+            if bundle.work.scope_paths.is_empty() {
+                return Err(GyumuError::Conflict(
+                    "cannot add --path to a whole-repository verification (would narrow verification scope mid-work)"
+                        .into(),
+                ));
+            }
+            let workdir = PathBuf::from(&bundle.work.baseline.workdir);
+            let resolved = snapshot::resolve_additional_scope_paths(
+                &workdir,
+                bundle.work.baseline.git_root.as_deref(),
+                &req.scope_paths,
+            )?;
+            let mut merged: BTreeSet<String> = bundle.work.scope_paths.iter().cloned().collect();
+            let mut newly_added = Vec::new();
+            for p in resolved {
+                if merged.insert(p.clone()) {
+                    newly_added.push(p);
+                }
+            }
+            bundle.work.scope_paths = merged.into_iter().collect();
+            newly_added
+        } else {
+            Vec::new()
+        };
+
+        let mut added_specs = Vec::new();
+        for sp in &req.spec_files {
+            let content = fs::read_to_string(sp)?;
+            added_specs.push(SpecDocument {
+                path: snapshot::normalize_path_str(sp),
+                content,
+            });
+        }
+
+        let now = Utc::now();
+        let amendment_id = format!("AMD-{:03}", bundle.work.amendments.len() + 1);
+        bundle.work.amendments.push(AmendmentRecord {
+            id: amendment_id.clone(),
+            instruction,
+            added_expected,
+            superseded_expected_ids: dedup_supersede.clone(),
+            added_scope_paths: added_scope_paths.clone(),
+            added_specs,
+            created_at: now,
+        });
+
+        // Clean up any stale reviewer session and invalidate prior snapshot/review.
+        self.cleanup_reviewer_session(&row);
+        bundle.snapshot = None;
+        bundle.review = None;
+        bundle.report = None;
+        bundle.report_markdown = None;
+        write_bundle(&bundle_file, &bundle)?;
+
+        row.status = VerifyStatus::Begun;
+        row.snapshot_hash = None;
+        row.reviewer_id = None;
+        row.reviewer_generation = None;
+        row.updated_at = now;
+        self.store.upsert_verification(&row)?;
+        self.store.record_event(
+            Some(&row.implementer_id),
+            Some(row.implementer_generation),
+            "verify.amended",
+            &json!({
+                "verify_id": row.verify_id,
+                "amendment_id": amendment_id,
+                "superseded": dedup_supersede,
+                "added_scope_paths": added_scope_paths,
+            }),
+        )?;
+
+        Ok(VerifyAmendResult {
+            verify_id: row.verify_id,
+            amendment_id,
+            active_expected: bundle.work.active_expected_items().len(),
+            superseded: dedup_supersede,
+            scope_paths: bundle.work.scope_paths,
+            bundle_path: row.bundle_path,
         })
     }
 
@@ -330,8 +519,8 @@ impl GyumuRuntime {
 ```
 
 手順:
-1. `{bundle_path}` を読み、`work`（指示原本・正式仕様・固定済み Expected・`scope_paths`）と `snapshot`（`snapshot_hash`・`diffs`・`artifacts`・`unverified`）を確認する。
-2. 4 方向の比較（指示原本→Expected / Expected→Actual / Actual→指示原本 / Proposal→Actual）を行い、すべての差分 ID（`D-001` 等）を `actual[].evidence` でカバーする。
+1. `{bundle_path}` を読み、`work`（指示原本・正式仕様・固定済み Expected・`amendments[]`・`scope_paths`）と `snapshot`（`snapshot_hash`・`diffs`・`artifacts`・`unverified`）を確認する。
+2. 初回指示と各 `amendment.instruction` を含めて 4 方向の比較（指示原本→Expected / Expected→Actual / Actual→指示原本 / Proposal→Actual）を行い、ユーザー指示に裏付けのない改訂があれば `unauthorized` とし、すべての差分 ID（`D-001` 等）を `actual[].evidence` でカバーする。
 3. 判定結果を `{review_output_path}` に JSON で書き出す（`snapshot`, `expected`, `actual`, `proposals`, `findings`）。
 4. `gyumu verify submit {verify_id} --review \"{review_output_path}\" --json` を実行して検証結果を確定する。
 5. 対象リポジトリのファイルは絶対に変更しないこと。",
