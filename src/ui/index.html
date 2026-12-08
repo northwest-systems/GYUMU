@@ -707,10 +707,11 @@ const slots = [
   ["MEMORY.md", "記憶"]
 ];
 const providers = {
-  codex: ["gpt-5.3-codex", "gpt-5.2-codex"],
-  claude: ["sonnet", "opus"],
-  agy: ["gemini-3-pro", "gemini-3-flash"]
+  codex: true,
+  claude: true,
+  agy: true
 };
+let providerModels = {};
 const executionPermissions = {
   allow_shell_launch: "独立シェル起動",
   allow_inline_shell: "インラインシェル",
@@ -1058,7 +1059,7 @@ function applyWorkspace(data) {
 async function refreshWorkspace() {
   const serial = ++refreshSerial;
   try {
-    const [data] = await Promise.all([request("/api/workspace"), shellCatalogReady]);
+    const [data] = await Promise.all([request("/api/workspace"), shellCatalogReady, providerModelsReady]);
     if (serial !== refreshSerial) return;
     if (composingInputs.has(document.activeElement)) {
       scheduleRefresh();
@@ -3307,6 +3308,23 @@ function executionPolicy(agent) {
   </form>`;
 }
 
+function modelCombobox(provider, value) {
+  const catalog = providerModels[provider];
+  const defaultLabel = catalog?.default_model ? `既定モデル (${catalog.default_model})` : "既定モデル";
+  const options = (catalog?.models ?? []).map(item => {
+    const label = item.label && item.label !== item.id ? `${item.id} · ${item.label}` : item.id;
+    return `<button type="button" data-action="pick-model" data-value="${escape(item.id)}" aria-selected="${value === item.id}">${escape(label)}</button>`;
+  }).join("");
+  return `<div class="field"><label for="model">モデル</label><div class="model-combo">
+    <input id="model" autocomplete="off" value="${escape(value)}" maxlength="80" placeholder="${escape(defaultLabel)}" role="combobox" aria-expanded="false" aria-controls="model-menu">
+    ${action("toggle-model-menu", utilityIcon("down"), 'class="icon-button model-combo-toggle" aria-label="モデル候補を表示" tabindex="-1"')}
+    <div class="model-menu" id="model-menu" role="listbox" hidden>
+      <button type="button" data-action="pick-model" data-value="" aria-selected="${!value}">${escape(defaultLabel)}</button>
+      ${options}
+    </div>
+  </div></div>`;
+}
+
 function agentsScreen() {
   const agent = activeAgent();
   return `<div class="page-title"><h1>エージェント格</h1></div>
@@ -3342,14 +3360,7 @@ function agentsScreen() {
         <div class="provider-grid">
           <label class="field">プロバイダー<select id="provider">${Object.keys(providers).map(provider =>
             `<option ${provider === agent.provider ? "selected" : ""}>${escape(provider)}</option>`).join("")}</select></label>
-          <div class="field"><label for="model">モデル</label><div class="model-combo">
-            <input id="model" autocomplete="off" value="${escape(modelDrafts.get(agent.id) ?? agent.model)}" maxlength="80" placeholder="既定モデル" role="combobox" aria-expanded="false" aria-controls="model-menu">
-            ${action("toggle-model-menu", utilityIcon("down"), 'class="icon-button model-combo-toggle" aria-label="モデル候補を表示" tabindex="-1"')}
-            <div class="model-menu" id="model-menu" role="listbox" hidden>
-              <button type="button" data-action="pick-model" data-value="" aria-selected="${!(modelDrafts.get(agent.id) ?? agent.model)}">既定モデル</button>
-              ${(providers[agent.provider] ?? []).map(model => `<button type="button" data-action="pick-model" data-value="${escape(model)}" aria-selected="${(modelDrafts.get(agent.id) ?? agent.model) === model}">${escape(model)}</button>`).join("")}
-            </div>
-          </div></div>
+          ${modelCombobox(agent.provider, modelDrafts.get(agent.id) ?? agent.model)}
         </div>
         <code class="command-line" id="execution-command">${escape(modelDrafts.has(agent.id) ? command({ ...agent, cli_preview: "", model: modelDrafts.get(agent.id) }) : command(agent))}</code>
         ${executionPolicy(agent)}
@@ -5579,9 +5590,8 @@ document.addEventListener("change", async event => {
   if (field.id === "provider") {
     const agent = activeAgent();
     const provider = field.value;
-    const model = providers[provider]?.[0] ?? "";
     const previousDraft = modelDrafts.get(agent.id);
-    const saved = await updatePersona(agent, { provider, model }, () => {
+    const saved = await updatePersona(agent, { provider, model: "" }, () => {
       if (modelDrafts.get(agent.id) === previousDraft) modelDrafts.delete(agent.id);
     });
     if (!saved && field.isConnected) field.value = agent.provider;
@@ -5740,6 +5750,7 @@ const mediaReady = loadMedia().then(() => {
   return true;
 }, () => false);
 const shellCatalogReady = request("/api/shells").then(catalog => { shellCatalog = catalog; }, () => {});
+const providerModelsReady = request("/api/providers/models").then(catalog => { providerModels = catalog.providers; }, () => {});
 refreshWorkspace();
 connectWS();
 </script>
