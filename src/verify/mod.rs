@@ -428,6 +428,36 @@ pub struct ReportSummary {
     pub result: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeltaItem {
+    pub id: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReportDelta {
+    #[serde(default)]
+    pub missing: Vec<DeltaItem>,
+    #[serde(default)]
+    pub excess: Vec<DeltaItem>,
+    #[serde(default)]
+    pub unresolved: Vec<DeltaItem>,
+    #[serde(default)]
+    pub keep_satisfied: Vec<String>,
+}
+
+impl ReportDelta {
+    pub fn has_gaps(&self) -> bool {
+        !self.missing.is_empty() || !self.excess.is_empty() || !self.unresolved.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportData {
     pub verify_id: String,
@@ -438,6 +468,8 @@ pub struct ReportData {
     pub specs: Vec<String>,
     pub comparison: Vec<ComparisonRow>,
     pub findings: Vec<ReportFinding>,
+    #[serde(default)]
+    pub delta: ReportDelta,
     pub summary: ReportSummary,
 }
 
@@ -476,6 +508,20 @@ pub fn read_bundle(path: &Path) -> Result<VerificationBundle> {
     Ok(serde_json::from_str(&raw)?)
 }
 
+fn resolve_diff_files(evidence: &[String], diff_map: &BTreeMap<&str, &DiffEntry>) -> Vec<String> {
+    let mut files = Vec::new();
+    for did in evidence {
+        let label = match diff_map.get(did.as_str()) {
+            Some(d) => format!("{} ({})", d.path, d.id),
+            None => did.clone(),
+        };
+        if !files.contains(&label) {
+            files.push(label);
+        }
+    }
+    files
+}
+
 pub fn evaluate_review(
     work: &VerifyWorkRecord,
     saved_snapshot: &SnapshotRecord,
@@ -484,6 +530,7 @@ pub fn evaluate_review(
     verified_reviewer_id: &str,
 ) -> (ReportData, bool, bool) {
     let mut findings: Vec<ReportFinding> = Vec::new();
+    let mut delta = ReportDelta::default();
     let mut passed = true;
     let mut stale = false;
 
@@ -497,27 +544,43 @@ pub fn evaluate_review(
     if imp.is_empty() || rev.is_empty() {
         passed = false;
         unverified_count += 1;
-        findings.push(ReportFinding {
+        let f = ReportFinding {
             issue: "Implementer または Reviewer のセッション識別情報が欠落しています".into(),
             basis: "独立セッションによる検証が必須".into(),
             target: "work / review".into(),
             action: "Implementer とは別の独立 Reviewer セッションで検証を実行する".into(),
+        };
+        delta.unresolved.push(DeltaItem {
+            id: "SESSION".into(),
+            summary: f.issue.clone(),
+            files: Vec::new(),
+            reason: f.basis.clone(),
+            action: f.action.clone(),
         });
+        findings.push(f);
     } else if imp == rev {
         passed = false;
         unverified_count += 1;
-        findings.push(ReportFinding {
+        let f = ReportFinding {
             issue: format!("Implementer と Reviewer のセッションが同一です ({imp})"),
             basis: "同一セッションでの自己レビューは禁止".into(),
             target: "work / review".into(),
             action: "Implementer とは別の独立 Reviewer セッションで再検証する".into(),
+        };
+        delta.unresolved.push(DeltaItem {
+            id: "SESSION".into(),
+            summary: f.issue.clone(),
+            files: Vec::new(),
+            reason: f.basis.clone(),
+            action: f.action.clone(),
         });
+        findings.push(f);
     }
 
     if review.snapshot != saved_snapshot.snapshot_hash {
         passed = false;
         unverified_count += 1;
-        findings.push(ReportFinding {
+        let f = ReportFinding {
             issue: "review の snapshot ハッシュが collect 時のスナップショットと一致しません"
                 .into(),
             basis: format!(
@@ -526,14 +589,22 @@ pub fn evaluate_review(
             ),
             target: "review.snapshot".into(),
             action: "最新の snapshot に対して独立レビューを再実施する".into(),
+        };
+        delta.unresolved.push(DeltaItem {
+            id: "SNAPSHOT".into(),
+            summary: f.issue.clone(),
+            files: Vec::new(),
+            reason: f.basis.clone(),
+            action: f.action.clone(),
         });
+        findings.push(f);
     }
 
     if live_snapshot.snapshot_hash != saved_snapshot.snapshot_hash {
         passed = false;
         stale = true;
         unverified_count += 1;
-        findings.push(ReportFinding {
+        let f = ReportFinding {
             issue: "検証後にスコープ内の成果物が変更されています（検証結果が失効しました）".into(),
             basis: format!(
                 "collected={}, current={}",
@@ -541,7 +612,15 @@ pub fn evaluate_review(
             ),
             target: work.baseline.workdir.clone(),
             action: "gyumu verify collect を再実行し、更新された成果物を再レビューする".into(),
+        };
+        delta.unresolved.push(DeltaItem {
+            id: "STALE".into(),
+            summary: f.issue.clone(),
+            files: Vec::new(),
+            reason: f.basis.clone(),
+            action: f.action.clone(),
         });
+        findings.push(f);
     }
 
     let all_expected = work.all_expected_items();
@@ -617,69 +696,108 @@ pub fn evaluate_review(
                 });
             }
         }
+        let exp_item = expected_map.get(re.id.as_str()).copied();
         match re.verdict {
-            ExpectedVerdict::Satisfied => satisfied_count += 1,
+            ExpectedVerdict::Satisfied => {
+                satisfied_count += 1;
+                delta.keep_satisfied.push(re.id.clone());
+            }
             ExpectedVerdict::Missing => {
                 passed = false;
                 missing_count += 1;
+                let basis = exp_item.map(|e| e.basis.clone()).unwrap_or_default();
+                let desc = exp_item
+                    .map(|e| e.description.clone())
+                    .unwrap_or_else(|| re.id.clone());
+                let action = exp_item
+                    .filter(|e| !e.verification.trim().is_empty())
+                    .map(|e| format!("{} を満たす最小限の変更のみ追加する", e.verification))
+                    .unwrap_or_else(|| "指示された要求のみ最小限で追加実装する".into());
+                let reason = if re.reason.trim().is_empty() {
+                    "未実装".to_string()
+                } else {
+                    re.reason.clone()
+                };
+                delta.missing.push(DeltaItem {
+                    id: re.id.clone(),
+                    summary: desc,
+                    files: Vec::new(),
+                    reason: reason.clone(),
+                    action: action.clone(),
+                });
                 findings.push(ReportFinding {
-                    issue: format!(
-                        "想定実装項目が未実装です: {} ({})",
-                        re.id,
-                        if re.reason.is_empty() {
-                            "missing"
-                        } else {
-                            re.reason.as_str()
-                        }
-                    ),
-                    basis: expected_map
-                        .get(re.id.as_str())
-                        .map(|e| e.basis.clone())
-                        .unwrap_or_default(),
+                    issue: format!("想定実装項目が未実装です: {} ({})", re.id, reason),
+                    basis,
                     target: re.id.clone(),
-                    action: "指示された要求を実装し再検証する".into(),
+                    action,
                 });
             }
             ExpectedVerdict::Unauthorized => {
                 passed = false;
                 unauthorized_count += 1;
+                let basis = exp_item.map(|e| e.basis.clone()).unwrap_or_default();
+                let desc = exp_item
+                    .map(|e| e.description.clone())
+                    .unwrap_or_else(|| re.id.clone());
+                let mut linked_evidence = Vec::new();
+                for aid in &re.actual_ids {
+                    if let Some(ra) = actual_map.get(aid.as_str()) {
+                        for did in &ra.evidence {
+                            if !linked_evidence.contains(did) {
+                                linked_evidence.push(did.clone());
+                            }
+                        }
+                    }
+                }
+                let files = resolve_diff_files(&linked_evidence, &diff_map);
+                let reason = if re.reason.trim().is_empty() {
+                    "指示原本に根拠のない仕様".to_string()
+                } else {
+                    re.reason.clone()
+                };
+                let action = "未承認仕様の実装を取り除き、必要であれば Proposal へ分離するかユーザー承認を得る"
+                    .to_string();
+                delta.excess.push(DeltaItem {
+                    id: re.id.clone(),
+                    summary: desc,
+                    files,
+                    reason: reason.clone(),
+                    action: action.clone(),
+                });
                 findings.push(ReportFinding {
                     issue: format!(
                         "想定実装項目に未承認の仕様が含まれています: {} ({})",
-                        re.id,
-                        if re.reason.is_empty() {
-                            "unauthorized"
-                        } else {
-                            re.reason.as_str()
-                        }
+                        re.id, reason
                     ),
-                    basis: expected_map
-                        .get(re.id.as_str())
-                        .map(|e| e.basis.clone())
-                        .unwrap_or_default(),
+                    basis,
                     target: re.id.clone(),
-                    action: "未承認仕様の実装を取り除き、必要であれば Proposal へ分離する".into(),
+                    action,
                 });
             }
             ExpectedVerdict::Uncertain => {
                 passed = false;
                 unverified_count += 1;
+                let desc = exp_item
+                    .map(|e| e.description.clone())
+                    .unwrap_or_else(|| re.id.clone());
+                let reason = if re.reason.trim().is_empty() {
+                    "uncertain".to_string()
+                } else {
+                    re.reason.clone()
+                };
+                let action = "検証根拠を明確にして再検証する".to_string();
+                delta.unresolved.push(DeltaItem {
+                    id: re.id.clone(),
+                    summary: desc,
+                    files: Vec::new(),
+                    reason: reason.clone(),
+                    action: action.clone(),
+                });
                 findings.push(ReportFinding {
-                    issue: format!(
-                        "想定実装項目の検証が未確定です: {} ({})",
-                        re.id,
-                        if re.reason.is_empty() {
-                            "uncertain"
-                        } else {
-                            re.reason.as_str()
-                        }
-                    ),
-                    basis: expected_map
-                        .get(re.id.as_str())
-                        .map(|e| e.basis.clone())
-                        .unwrap_or_default(),
+                    issue: format!("想定実装項目の検証が未確定です: {} ({})", re.id, reason),
+                    basis: exp_item.map(|e| e.basis.clone()).unwrap_or_default(),
                     target: re.id.clone(),
-                    action: "検証根拠を明確にして再検証する".into(),
+                    action,
                 });
             }
         }
@@ -689,11 +807,19 @@ pub fn evaluate_review(
         if !reviewed_expected_map.contains_key(exp.id.as_str()) {
             passed = false;
             unverified_count += 1;
+            let action = "すべての有効な想定実装項目を review で判定する".to_string();
+            delta.unresolved.push(DeltaItem {
+                id: exp.id.clone(),
+                summary: format!("未判定の想定実装項目: {}", exp.description),
+                files: Vec::new(),
+                reason: "review.expected に判定が含まれていない".into(),
+                action: action.clone(),
+            });
             findings.push(ReportFinding {
                 issue: format!("想定実装項目が検証結果に含まれていません: {}", exp.id),
                 basis: exp.basis.clone(),
                 target: exp.id.clone(),
-                action: "すべての有効な想定実装項目を review で判定する".into(),
+                action,
             });
         }
     }
@@ -730,40 +856,60 @@ pub fn evaluate_review(
                 });
             }
         }
-        let target_label = if ra.evidence.is_empty() {
+        let resolved_files = resolve_diff_files(&ra.evidence, &diff_map);
+        let target_label = if resolved_files.is_empty() {
             ra.id.clone()
         } else {
-            format!("{} ({})", ra.id, ra.evidence.join(", "))
+            format!("{} ({})", ra.id, resolved_files.join(", "))
         };
         match ra.verdict {
             ActualVerdict::Authorized => {}
             ActualVerdict::Unauthorized => {
                 passed = false;
                 unauthorized_count += 1;
+                let reason = ra
+                    .basis
+                    .clone()
+                    .unwrap_or_else(|| "指示原本および対象仕様に根拠なし".into());
+                let action = "この変更を削除（元に戻す）し、改善案なら Proposal へ分離。ユーザー追加指示なら gyumu verify amend で記録する"
+                    .to_string();
+                delta.excess.push(DeltaItem {
+                    id: ra.id.clone(),
+                    summary: ra.description.clone(),
+                    files: resolved_files,
+                    reason: reason.clone(),
+                    action: action.clone(),
+                });
                 findings.push(ReportFinding {
                     issue: format!(
                         "未承認の変更が含まれています: {} - {}",
                         ra.id, ra.description
                     ),
-                    basis: ra
-                        .basis
-                        .clone()
-                        .unwrap_or_else(|| "指示原本および対象仕様に根拠なし".into()),
+                    basis: reason,
                     target: target_label,
-                    action: "未承認の変更を削除し、改善案であれば Proposal へ分離する".into(),
+                    action,
                 });
             }
             ActualVerdict::Uncertain => {
                 passed = false;
                 unverified_count += 1;
+                let reason = ra.basis.clone().unwrap_or_else(|| "根拠未確定".into());
+                let action = "根拠を確認して独立レビューを再実施する".to_string();
+                delta.unresolved.push(DeltaItem {
+                    id: ra.id.clone(),
+                    summary: ra.description.clone(),
+                    files: resolved_files,
+                    reason: reason.clone(),
+                    action: action.clone(),
+                });
                 findings.push(ReportFinding {
                     issue: format!(
                         "実実装項目の適合性が未確定です: {} - {}",
                         ra.id, ra.description
                     ),
-                    basis: ra.basis.clone().unwrap_or_else(|| "根拠未確定".into()),
+                    basis: reason,
                     target: target_label,
-                    action: "根拠を確認して独立レビューを再実施する".into(),
+                    action,
                 });
             }
         }
@@ -773,11 +919,19 @@ pub fn evaluate_review(
         if !covered_diffs.contains(d.id.as_str()) {
             passed = false;
             unverified_count += 1;
+            let action = "該当差分を Actual 項目として抽出し適合性を判定する".to_string();
+            delta.unresolved.push(DeltaItem {
+                id: d.id.clone(),
+                summary: format!("未検証の差分: {}", d.path),
+                files: vec![format!("{} ({})", d.path, d.id)],
+                reason: "review.actual.evidence に含まれていない".into(),
+                action: action.clone(),
+            });
             findings.push(ReportFinding {
                 issue: format!("未検証の差分が存在します: {} ({})", d.id, d.path),
                 basis: "全差分が review.actual.evidence で検証される必要がある".into(),
                 target: format!("{} ({})", d.id, d.path),
-                action: "該当差分を Actual 項目として抽出し適合性を判定する".into(),
+                action,
             });
         }
     }
@@ -785,30 +939,50 @@ pub fn evaluate_review(
     for u in &saved_snapshot.unverified {
         passed = false;
         unverified_count += 1;
+        let action = "未検証対象を確認し、不要であれば除外・削除する".to_string();
+        delta.unresolved.push(DeltaItem {
+            id: "UNVERIFIED".into(),
+            summary: format!("未検証の成果物: {}", u.path),
+            files: vec![u.path.clone()],
+            reason: u.reason.clone(),
+            action: action.clone(),
+        });
         findings.push(ReportFinding {
             issue: format!("未検証の成果物が存在します: {} ({})", u.path, u.reason),
             basis: "意味的な確認が困難または取得できない成果物は未検証として扱う".into(),
             target: u.path.clone(),
-            action: "未検証対象を確認し、不要であれば除外・削除する".into(),
+            action,
         });
     }
 
-    for entry in &review.findings {
+    for (idx, entry) in review.findings.iter().enumerate() {
         passed = false;
-        match entry {
-            FindingEntry::Structured(sf) => findings.push(ReportFinding {
+        let f = match entry {
+            FindingEntry::Structured(sf) => ReportFinding {
                 issue: sf.issue.clone(),
                 basis: sf.basis.clone(),
                 target: sf.target.clone(),
                 action: sf.action.clone(),
-            }),
-            FindingEntry::Text(text) => findings.push(ReportFinding {
+            },
+            FindingEntry::Text(text) => ReportFinding {
                 issue: text.clone(),
                 basis: "Reviewer finding".into(),
                 target: "-".into(),
                 action: "指摘事項を修正し再検証する".into(),
-            }),
-        }
+            },
+        };
+        delta.unresolved.push(DeltaItem {
+            id: format!("F-{:03}", idx + 1),
+            summary: f.issue.clone(),
+            files: if f.target.trim().is_empty() || f.target.trim() == "-" {
+                Vec::new()
+            } else {
+                vec![f.target.clone()]
+            },
+            reason: f.basis.clone(),
+            action: f.action.clone(),
+        });
+        findings.push(f);
     }
 
     let mut comparison: Vec<ComparisonRow> = Vec::new();
@@ -961,6 +1135,7 @@ pub fn evaluate_review(
         specs,
         comparison,
         findings,
+        delta,
         summary,
     };
 

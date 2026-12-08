@@ -691,13 +691,41 @@ impl GyumuRuntime {
             }),
         )?;
 
-        let summary_msg = format!(
-            "verify {}: {} (findings={}, proposals={})",
-            row.verify_id,
-            report_data.summary.result,
-            report_data.findings.len(),
-            report_data.summary.proposals
-        );
+        let summary_msg = if passed {
+            format!(
+                "verify {}: PASS (findings=0, proposals={})",
+                row.verify_id, report_data.summary.proposals
+            )
+        } else {
+            let missing_ids: Vec<&str> = report_data
+                .delta
+                .missing
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect();
+            let excess_desc: Vec<String> = report_data
+                .delta
+                .excess
+                .iter()
+                .map(|i| {
+                    if i.files.is_empty() {
+                        i.id.clone()
+                    } else {
+                        format!("{}:{}", i.id, i.files.join(","))
+                    }
+                })
+                .collect();
+            format!(
+                "verify {}: {} (missing=[{}], excess=[{}], unresolved={}, keep=[{}], proposals={})",
+                row.verify_id,
+                report_data.summary.result,
+                missing_ids.join(", "),
+                excess_desc.join(", "),
+                report_data.delta.unresolved.len(),
+                report_data.delta.keep_satisfied.join(", "),
+                report_data.summary.proposals
+            )
+        };
         let _ = self.send_message(
             &verified_reviewer_id,
             Some(&row.implementer_id),

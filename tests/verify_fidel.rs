@@ -851,3 +851,143 @@ fn verify_amend_preserves_history_invalidates_prior_pass_and_passes_after_rechec
     )
     .unwrap();
 }
+
+#[test]
+fn verify_delta_surfaces_only_missing_excess_and_keep_satisfied() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let data = tmp.path().join("data");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    init_git_repo(&repo);
+
+    let rt = GyumuRuntime::init_with_backend(&repo, Some(&data), Some("local")).unwrap();
+    let scope = WorkScopeId::generate();
+    let impl_id = seed_individual(&rt, "gym-001", &scope, &repo, None);
+    let rev_id = seed_individual(&rt, "gym-002", &scope, &repo, None);
+
+    rt.set_context(
+        &impl_id,
+        SetWorkRequest {
+            work_scope: scope.clone(),
+            individual_id: Some(impl_id.clone()),
+            objective: "Delta reporting test".into(),
+            criteria: vec![
+                "src/target.rs returns 55".into(),
+                "src/helper.rs exists".into(),
+            ],
+            constraints: vec![],
+            paths: vec!["src".into()],
+            exclusions: vec![],
+            instructions: None,
+            artifact_refs: vec![],
+            knowledge_refs: vec![],
+        },
+        None,
+    )
+    .unwrap();
+
+    let begun = rt
+        .verify_begin(VerifyBeginRequest {
+            implementer_id: impl_id.clone(),
+            scope_paths: vec![],
+            instruction_file: None,
+            instruction_text: None,
+            expected_file: None,
+            spec_files: vec![],
+            artifact_paths: vec![],
+            workdir_override: None,
+        })
+        .unwrap();
+
+    // Satisfy E-001, omit E-002, add unrequested src/unwanted.rs
+    fs::write(repo.join("src/target.rs"), "pub fn value() -> i32 { 55 }\n").unwrap();
+    fs::write(repo.join("src/unwanted.rs"), "pub fn extra() {}\n").unwrap();
+
+    let col = rt.verify_collect(&begun.verify_id, &[]).unwrap();
+    let bundle = read_bundle(Path::new(&col.bundle_path)).unwrap();
+    let diffs = &bundle.snapshot.as_ref().unwrap().diffs;
+    let target_diff = &diffs.iter().find(|d| d.path == "src/target.rs").unwrap().id;
+    let unwanted_diff = &diffs
+        .iter()
+        .find(|d| d.path == "src/unwanted.rs")
+        .unwrap()
+        .id;
+
+    let rev_path = tmp.path().join("delta-review.json");
+    fs::write(
+        &rev_path,
+        serde_json::to_string_pretty(&json!({
+            "snapshot": col.snapshot_hash,
+            "expected": [
+                {"id": "E-001", "verdict": "satisfied", "actual_ids": ["A-001"]},
+                {"id": "E-002", "verdict": "missing", "actual_ids": [], "reason": "src/helper.rs is missing"}
+            ],
+            "actual": [
+                {
+                    "id": "A-001",
+                    "description": "Updated src/target.rs to 55",
+                    "evidence": [target_diff],
+                    "expected_ids": ["E-001"],
+                    "basis": "E-001",
+                    "verdict": "authorized"
+                },
+                {
+                    "id": "A-002",
+                    "description": "Added unrequested src/unwanted.rs",
+                    "evidence": [unwanted_diff],
+                    "expected_ids": [],
+                    "basis": null,
+                    "verdict": "unauthorized"
+                }
+            ],
+            "proposals": [],
+            "findings": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let checked = rt
+        .verify_submit(VerifySubmitRequest {
+            verify_id: begun.verify_id.clone(),
+            review_file: rev_path,
+            caller_individual_id: Some(rev_id),
+            caller_generation: Some(1),
+            allow_operator_review: false,
+            operator_label: None,
+        })
+        .unwrap();
+    assert!(!checked.passed);
+    assert_eq!(checked.report.delta.missing.len(), 1);
+    assert_eq!(checked.report.delta.missing[0].id, "E-002");
+    assert_eq!(checked.report.delta.excess.len(), 1);
+    assert_eq!(checked.report.delta.excess[0].id, "A-002");
+    assert_eq!(
+        checked.report.delta.excess[0].files,
+        vec![format!("src/unwanted.rs ({unwanted_diff})")]
+    );
+    assert_eq!(checked.report.delta.keep_satisfied, vec!["E-001"]);
+    assert!(checked.report_markdown.contains("## Required Delta"));
+
+    let delta_md = gyumu::verify::report::render_delta_markdown(&checked.report);
+    assert!(delta_md.contains("不足（追加が必要）"), "{delta_md}");
+    assert!(delta_md.contains("`E-002`"), "{delta_md}");
+    assert!(delta_md.contains("src/unwanted.rs"), "{delta_md}");
+    assert!(delta_md.contains("充足済み（変更不要）"), "{delta_md}");
+    assert!(!delta_md.contains("## Comparison"), "{delta_md}");
+
+    // verify_result message to implementer includes delta summary
+    let msgs = rt
+        .list_messages(Some(&scope), Some(impl_id.as_str()), true, false, 20)
+        .unwrap();
+    assert!(
+        msgs.iter().any(|m| {
+            m.kind == "verify_result"
+                && m.body.contains("missing=[E-002]")
+                && m.body.contains("src/unwanted.rs")
+                && m.body.contains("keep=[E-001]")
+        }),
+        "expected delta summary in verify_result message: {msgs:?}"
+    );
+}

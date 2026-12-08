@@ -91,8 +91,11 @@ gyumu slots context block --reason-file reason.md --unblock "認証トークン�
 
 プロファイルの `fidelity_gate` が `require` の場合（または任意に検証したい場合）、`finish` の前に以下を実行する。並走セッションがある場合は `--path`（未指定時は `WorkContext.paths` を自動継承）でスコープを限定する。
 
+- **事前定義・計画承認（`verify begin` の前）**: 指示や仕様にあいまいな点（対象範囲・除外事項・境界条件・達成条件）がある場合は推測で進めず、まず人間に質問してあいまいな点をなくし、計画（Expected・対象パス・除外事項）の承認を得てから `gyumu verify begin` で固定する。
+- **最小差分での手戻りとループ防止**: FAIL 時は `gyumu verify show "$VERIFY_ID" --format delta` で「不足（追加が必要）」「過剰（削除・Proposal分離・または amend）」「充足済み（変更不要）」の必要な差分だけを確認し、充足済み箇所は触らず該当差分のみ修正する。自動手戻り再検証は最大 2 回までとし、要件解釈のズレ・判断不能・同一原因での再発・2 回超過時はループせず Required Delta を人間へ提示して判断（追加修正 / `gyumu verify amend` / 取り消し）を仰ぐ。
+
 ```bash
-# 1. 作業前に指示原本・Expected・スコープ内ベースラインを固定
+# 1. 計画承認後、作業前に指示原本・Expected・スコープ内ベースラインを固定
 VERIFY_ID=$(gyumu verify begin --path src/target.rs)
 
 # 途中でユーザーから要件追加・仕様変更があった場合（元の履歴を保持して追記）
@@ -107,7 +110,8 @@ gyumu verify review "$VERIFY_ID" --wait --json
 # Reviewer セッション側が判定結果を提出する場合（GYUMU_LEASE_TOKEN で同一セッションを自動拒否）
 gyumu verify submit "$VERIFY_ID" --review /path/to/review.json --json
 
-# 状態・レポート確認 / 中止
+# 状態・レポート確認（必要な差分のみ表示は --format delta） / 中止
 gyumu verify show "$VERIFY_ID"
+gyumu verify show "$VERIFY_ID" --format delta
 gyumu verify cancel "$VERIFY_ID" --reason "作業方針変更"
 ```

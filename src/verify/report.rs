@@ -1,11 +1,86 @@
 use crate::core::error::Result;
-use crate::verify::ReportData;
+use crate::verify::{DeltaItem, ReportData};
 
 fn escape_cell(value: &str) -> String {
     value
         .replace('\r', "")
         .replace('\n', " ")
         .replace('|', "\\|")
+}
+
+fn push_delta_items(out: &mut String, items: &[DeltaItem]) {
+    if items.is_empty() {
+        out.push_str("- なし\n");
+        return;
+    }
+    for item in items {
+        let files_suffix = if item.files.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", item.files.join(", "))
+        };
+        out.push_str(&format!(
+            "- `{}`: {}{}\n",
+            item.id, item.summary, files_suffix
+        ));
+        if !item.reason.trim().is_empty() {
+            out.push_str(&format!("  - 理由: {}\n", item.reason));
+        }
+        if !item.action.trim().is_empty() {
+            out.push_str(&format!("  - 対応: {}\n", item.action));
+        }
+    }
+}
+
+fn push_delta_body(out: &mut String, report: &ReportData) {
+    out.push_str("### 不足（追加が必要）\n\n");
+    push_delta_items(out, &report.delta.missing);
+    out.push('\n');
+
+    out.push_str("### 過剰（削除・Proposal分離・または amend が必要）\n\n");
+    push_delta_items(out, &report.delta.excess);
+    out.push('\n');
+
+    if !report.delta.unresolved.is_empty() {
+        out.push_str("### 未確定・手続き不備\n\n");
+        push_delta_items(out, &report.delta.unresolved);
+        out.push('\n');
+    }
+
+    if !report.delta.keep_satisfied.is_empty() {
+        out.push_str(&format!(
+            "### 充足済み（変更不要）\n\n- {}\n\n",
+            report.delta.keep_satisfied.join(", ")
+        ));
+    }
+}
+
+pub fn render_delta_markdown(report: &ReportData) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "# GYUMU Fidelity Delta ({}) - `{}`\n\n",
+        report.summary.result, report.verify_id
+    ));
+    if !report.delta.has_gaps() {
+        out.push_str("- 追加・削除が必要な差分はありません（PASS）。\n");
+        if !report.delta.keep_satisfied.is_empty() {
+            out.push_str(&format!(
+                "- 充足済み: {}\n",
+                report.delta.keep_satisfied.join(", ")
+            ));
+        }
+        return out;
+    }
+    push_delta_body(&mut out, report);
+    out.push_str(&format!(
+        "- Summary: Result={} (missing={}, excess={}, unresolved={}, satisfied={})\n",
+        report.summary.result,
+        report.delta.missing.len(),
+        report.delta.excess.len(),
+        report.delta.unresolved.len(),
+        report.delta.keep_satisfied.len()
+    ));
+    out
 }
 
 pub fn render_markdown(report: &ReportData) -> String {
@@ -16,6 +91,11 @@ pub fn render_markdown(report: &ReportData) -> String {
         out.push_str(&format!("- Work Ref: `{}:{}`\n", wr.backend, wr.reference));
     }
     out.push('\n');
+
+    if report.delta.has_gaps() {
+        out.push_str("## Required Delta\n\n");
+        push_delta_body(&mut out, report);
+    }
 
     out.push_str("## Instruction\n\n");
     out.push_str(report.instruction.trim_end());

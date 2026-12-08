@@ -17,7 +17,7 @@ use crate::runtime::{
     GyumuRuntime, VerifyAmendRequest, VerifyBeginRequest, VerifyReviewRequest, VerifySubmitRequest,
     render_verification_report_json,
 };
-use crate::verify::ProposalItem;
+use crate::verify::{ProposalItem, report as verify_report};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -480,7 +480,7 @@ pub enum VerifyAction {
         /// Optional reviewer label when --allow-operator-review is set
         #[arg(long)]
         reviewer_label: Option<String>,
-        /// Output format: markdown or json
+        /// Output format: markdown, delta, or json
         #[arg(long, default_value = "markdown")]
         format: String,
         /// Output JSON summary
@@ -502,7 +502,7 @@ pub enum VerifyAction {
     /// Show verification status, live staleness, and report
     Show {
         verify_id: String,
-        /// Output format: markdown or json
+        /// Output format: markdown, delta, or json
         #[arg(long, default_value = "markdown")]
         format: String,
         /// Output full JSON payload
@@ -1783,6 +1783,8 @@ fn run_verify(rt: &GyumuRuntime, action: VerifyAction) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&res)?);
             } else if format == "json" {
                 print!("{}", render_verification_report_json(&res.report)?);
+            } else if format == "delta" {
+                print!("{}", verify_report::render_delta_markdown(&res.report));
             } else {
                 print!("{}", res.report_markdown);
             }
@@ -1827,6 +1829,10 @@ fn run_verify(rt: &GyumuRuntime, action: VerifyAction) -> Result<()> {
                 && let Some(report) = &res.report
             {
                 print!("{}", render_verification_report_json(report)?);
+            } else if format == "delta"
+                && let Some(report) = &res.report
+            {
+                print!("{}", verify_report::render_delta_markdown(report));
             } else if let Some(md) = &res.report_markdown {
                 print!("{md}");
             } else {
