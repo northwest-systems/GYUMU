@@ -15,9 +15,10 @@ use crate::lifecycle::StartLlmRequest;
 use crate::profile::FidelityGate;
 use crate::runtime::GyumuRuntime;
 use crate::verify::{
-    AmendmentRecord, ExpectedFile, ProposalItem, ReportData, ReviewFile, SpecDocument,
-    VerificationBundle, VerificationRow, VerifyStatus, VerifyWorkRecord, assemble_instruction,
-    evaluate_review, read_bundle, report, snapshot, write_bundle,
+    AmendmentRecord, ExpectedFile, ProposalItem, ReportData, ReportSummary, ReviewFile,
+    SpecDocument, VerificationBundle, VerificationRow, VerifyStatus, VerifyWorkRecord,
+    apply_loop_guard, assemble_instruction, evaluate_review, read_bundle, report, snapshot,
+    write_bundle,
 };
 
 #[derive(Debug, Clone)]
@@ -137,6 +138,15 @@ pub struct VerifyShowResult {
     pub report_markdown: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyListItem {
+    pub row: VerificationRow,
+    pub attempts: u32,
+    pub scope_paths: Vec<String>,
+    pub summary: Option<ReportSummary>,
+    pub escalation_notice: Option<String>,
+}
+
 impl GyumuRuntime {
     pub fn verify_begin(&self, req: VerifyBeginRequest) -> Result<VerifyBeginResult> {
         let ind = self
@@ -231,6 +241,9 @@ impl GyumuRuntime {
             review: None,
             report: None,
             report_markdown: None,
+            review_attempts: 0,
+            last_checked_snapshot: None,
+            last_delta_keys: Vec::new(),
         };
         write_bundle(&bundle_file, &bundle)?;
 
@@ -410,6 +423,9 @@ impl GyumuRuntime {
         bundle.review = None;
         bundle.report = None;
         bundle.report_markdown = None;
+        bundle.review_attempts = 0;
+        bundle.last_checked_snapshot = None;
+        bundle.last_delta_keys.clear();
         write_bundle(&bundle_file, &bundle)?;
 
         row.status = VerifyStatus::Begun;
@@ -449,6 +465,11 @@ impl GyumuRuntime {
             .store
             .get_verification(verify_id)?
             .ok_or_else(|| GyumuError::NotFound(format!("verification '{verify_id}'")))?;
+        if row.status == VerifyStatus::Canceled {
+            return Err(GyumuError::Conflict(format!(
+                "cannot collect canceled verification '{verify_id}'"
+            )));
+        }
         let bundle_file = PathBuf::from(&row.bundle_path);
         let mut bundle = read_bundle(&bundle_file)?;
 
@@ -463,10 +484,15 @@ impl GyumuRuntime {
             unverified: snap.unverified.len(),
         };
         bundle.snapshot = Some(snap);
+        bundle.review = None;
+        bundle.report = None;
+        bundle.report_markdown = None;
         write_bundle(&bundle_file, &bundle)?;
 
         row.status = VerifyStatus::Collected;
         row.snapshot_hash = Some(res.snapshot_hash.clone());
+        row.reviewer_id = None;
+        row.reviewer_generation = None;
         row.updated_at = Utc::now();
         self.store.upsert_verification(&row)?;
         self.store.record_event(
@@ -489,6 +515,12 @@ impl GyumuRuntime {
             .store
             .get_verification(&req.verify_id)?
             .ok_or_else(|| GyumuError::NotFound(format!("verification '{}'", req.verify_id)))?;
+        if row.status == VerifyStatus::Canceled {
+            return Err(GyumuError::Conflict(format!(
+                "cannot review canceled verification '{}'",
+                req.verify_id
+            )));
+        }
         let bundle_file = PathBuf::from(&row.bundle_path);
         let bundle = read_bundle(&bundle_file)?;
         if bundle.snapshot.is_none() {
@@ -503,15 +535,18 @@ impl GyumuRuntime {
             .paths
             .verifications_dir
             .join(format!("{}-review.json", row.verify_id));
+        if review_output_file.exists() {
+            let _ = fs::remove_file(&review_output_file);
+        }
         let review_output_path = snapshot::normalize_path_str(&review_output_file);
         let proposals_json = serde_json::to_string_pretty(&req.proposals)?;
 
         let reviewer_prompt = format!(
             "\
-あなたは独立した FIDEL Reviewer セッションである。成果物を一切変更せず、指示適合性のみを検証せよ。
+あなたは独立した読み取り専用 FIDEL Reviewer である。リポジトリの成果物を一切変更せず、指示適合性のみを検証せよ。
 
 - Verify ID: `{verify_id}`
-- Verification Bundle: `{bundle_path}`
+- Bundle: `{bundle_path}`
 - Review JSON 出力先: `{review_output_path}`
 - 未実装 Proposal（Implementer 申告）:
 ```json
@@ -519,11 +554,22 @@ impl GyumuRuntime {
 ```
 
 手順:
-1. `{bundle_path}` を読み、`work`（指示原本・正式仕様・固定済み Expected・`amendments[]`・`scope_paths`）と `snapshot`（`snapshot_hash`・`diffs`・`artifacts`・`unverified`）を確認する。
-2. 初回指示と各 `amendment.instruction` を含めて 4 方向の比較（指示原本→Expected / Expected→Actual / Actual→指示原本 / Proposal→Actual）を行い、ユーザー指示に裏付けのない改訂があれば `unauthorized` とし、すべての差分 ID（`D-001` 等）を `actual[].evidence` でカバーする。
-3. 判定結果を `{review_output_path}` に JSON で書き出す（`snapshot`, `expected`, `actual`, `proposals`, `findings`）。
-4. `gyumu verify submit {verify_id} --review \"{review_output_path}\" --json` を実行して検証結果を確定する。
-5. 対象リポジトリのファイルは絶対に変更しないこと。",
+1. `{bundle_path}` を読み、`work`（`instruction`, `specs`, `expected`, `amendments[]`, `scope_paths`）と `snapshot`（`snapshot_hash`, `diffs`, `artifacts`, `unverified`）を確認する。
+2. 4 方向（指示原本・`amendments[]`→Expected / Expected→Actual / Actual→指示原本 / Proposal→Actual）で忠実性を検査する。
+   - ユーザー指示に根拠のない改訂や過剰実装は `unauthorized`。要求実現に不可欠な周辺追従（型・import・対象テスト追従）は許可。
+   - 設計・改善意見は `findings` に書かず `proposals` へ分離する（`findings` は明確なブロッカーのみ）。
+   - `superseded` 項目は通常 `expected` に含めない（改訂自体が根拠無しのときのみ `unauthorized`）。`authorized` の Actual は有効な `expected_ids` と必ず紐づけ、`snapshot.diffs` の全 ID を `actual[].evidence` で網羅する。
+3. 以下のスキーマ厳守で `{review_output_path}` に書き出す:
+```json
+{{
+  \"snapshot\": \"<snapshot.snapshot_hash>\",
+  \"expected\": [{{\"id\":\"E-001\",\"verdict\":\"satisfied|missing|unauthorized|uncertain\",\"actual_ids\":[\"A-001\"],\"reason\":\"...\"}}],
+  \"actual\": [{{\"id\":\"A-001\",\"description\":\"...\",\"evidence\":[\"D-001\"],\"expected_ids\":[\"E-001\"],\"basis\":\"E-001\",\"verdict\":\"authorized|unauthorized|uncertain\"}}],
+  \"proposals\": [{{\"description\":\"...\",\"reason\":\"...\"}}],
+  \"findings\": []
+}}
+```
+4. `gyumu verify submit {verify_id} --review \"{review_output_path}\" --format delta` を実行して結果を確定する。",
             verify_id = row.verify_id,
             bundle_path = row.bundle_path,
             review_output_path = review_output_path,
@@ -543,7 +589,16 @@ impl GyumuRuntime {
             .or_else(|| impl_ind.map(|i| i.profile_id))
             .unwrap_or_else(ProfileId::default_profile);
 
-        let started = self.start_llm(
+        // Transition to Reviewing BEFORE launching the Reviewer to prevent a race where a fast
+        // Reviewer submits before start_llm returns and gets overwritten back to Reviewing.
+        let prev_status = row.status;
+        row.status = VerifyStatus::Reviewing;
+        row.reviewer_id = None;
+        row.reviewer_generation = None;
+        row.updated_at = Utc::now();
+        self.store.upsert_verification(&row)?;
+
+        let started = match self.start_llm(
             StartLlmRequest {
                 operation_id: None,
                 provider,
@@ -560,13 +615,29 @@ impl GyumuRuntime {
                 context_refs: vec![row.bundle_path.clone()],
             },
             Some(row.implementer_id.as_str()),
-        )?;
+        ) {
+            Ok(started) => started,
+            Err(err) => {
+                row.status = prev_status;
+                row.updated_at = Utc::now();
+                let _ = self.store.upsert_verification(&row);
+                return Err(err);
+            }
+        };
 
-        row.reviewer_id = Some(started.individual_id.clone());
-        row.reviewer_generation = Some(started.generation);
-        row.status = VerifyStatus::Reviewing;
-        row.updated_at = Utc::now();
-        self.store.upsert_verification(&row)?;
+        // Only persist reviewer metadata / Reviewing status if Reviewer has not already submitted.
+        if let Some(mut latest) = self.store.get_verification(&row.verify_id)? {
+            if !latest.status.is_terminal() {
+                latest.reviewer_id = Some(started.individual_id.clone());
+                latest.reviewer_generation = Some(started.generation);
+                latest.status = VerifyStatus::Reviewing;
+                latest.updated_at = Utc::now();
+                self.store.upsert_verification(&latest)?;
+                row = latest;
+            } else {
+                row = latest;
+            }
+        }
         self.store.record_event(
             Some(&started.individual_id),
             Some(started.generation),
@@ -597,8 +668,12 @@ impl GyumuRuntime {
             reviewer_id: started.individual_id,
             reviewer_generation: started.generation,
             review_output_path,
-            status: VerifyStatus::Reviewing,
-            passed: None,
+            status: row.status,
+            passed: if row.status.is_terminal() {
+                Some(row.status == VerifyStatus::Passed)
+            } else {
+                None
+            },
             report_markdown: None,
         })
     }
@@ -608,6 +683,12 @@ impl GyumuRuntime {
             .store
             .get_verification(&req.verify_id)?
             .ok_or_else(|| GyumuError::NotFound(format!("verification '{}'", req.verify_id)))?;
+        if row.status == VerifyStatus::Canceled {
+            return Err(GyumuError::Conflict(format!(
+                "cannot submit review for canceled verification '{}'",
+                req.verify_id
+            )));
+        }
         let bundle_file = PathBuf::from(&row.bundle_path);
         let mut bundle = read_bundle(&bundle_file)?;
         let saved_snapshot = bundle.snapshot.clone().ok_or_else(|| {
@@ -653,15 +734,38 @@ impl GyumuRuntime {
         review.reviewer_session = Some(verified_reviewer_id.clone());
 
         let live_snapshot = snapshot::collect_live_snapshot(&bundle.work, &saved_snapshot)?;
-        let (report_data, passed, stale) = evaluate_review(
+        let is_new_snapshot_check =
+            bundle.last_checked_snapshot.as_deref() != Some(saved_snapshot.snapshot_hash.as_str());
+        let attempt = if is_new_snapshot_check {
+            bundle.review_attempts.saturating_add(1)
+        } else {
+            bundle.review_attempts.max(1)
+        };
+        let prev_delta_keys = if is_new_snapshot_check {
+            bundle.last_delta_keys.clone()
+        } else {
+            Vec::new()
+        };
+
+        let (mut report_data, passed, stale) = evaluate_review(
             &bundle.work,
             &saved_snapshot,
             &live_snapshot,
             &review,
             &verified_reviewer_id,
         );
+        apply_loop_guard(&mut report_data, passed, attempt, &prev_delta_keys);
         let report_md = report::render_markdown(&report_data);
 
+        if is_new_snapshot_check {
+            bundle.review_attempts = attempt;
+            bundle.last_checked_snapshot = Some(saved_snapshot.snapshot_hash.clone());
+            bundle.last_delta_keys = if passed {
+                Vec::new()
+            } else {
+                report_data.delta.delta_keys()
+            };
+        }
         bundle.review = Some(review);
         bundle.report = Some(report_data.clone());
         bundle.report_markdown = Some(report_md.clone());
@@ -763,12 +867,22 @@ impl GyumuRuntime {
                     self.cleanup_reviewer_session(&row);
                 }
                 let bundle = read_bundle(Path::new(&row.bundle_path)).ok();
+                let passed = row.status == VerifyStatus::Passed;
+                let returned_md = bundle.and_then(|b| {
+                    if passed {
+                        b.report_markdown
+                    } else if let Some(rep) = &b.report {
+                        Some(report::render_delta_markdown(rep))
+                    } else {
+                        b.report_markdown
+                    }
+                });
                 return Ok(VerifyWaitResult {
                     verify_id: row.verify_id,
                     status: row.status,
                     timed_out: false,
-                    passed: Some(row.status == VerifyStatus::Passed),
-                    report_markdown: bundle.and_then(|b| b.report_markdown),
+                    passed: Some(passed),
+                    report_markdown: returned_md,
                     bundle_path: row.bundle_path,
                 });
             }
@@ -784,6 +898,35 @@ impl GyumuRuntime {
             }
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    pub fn verify_list(&self, limit: usize) -> Result<Vec<VerifyListItem>> {
+        let rows = self.store.list_verifications(limit)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let bundle = read_bundle(Path::new(&row.bundle_path)).ok();
+            let attempts = bundle.as_ref().map(|b| b.review_attempts).unwrap_or(0);
+            let scope_paths = bundle
+                .as_ref()
+                .map(|b| b.work.scope_paths.clone())
+                .unwrap_or_default();
+            let summary = bundle
+                .as_ref()
+                .and_then(|b| b.report.as_ref().map(|r| r.summary.clone()));
+            let escalation_notice = bundle.as_ref().and_then(|b| {
+                b.report
+                    .as_ref()
+                    .and_then(|r| r.delta.escalation_notice.clone())
+            });
+            out.push(VerifyListItem {
+                row,
+                attempts,
+                scope_paths,
+                summary,
+                escalation_notice,
+            });
+        }
+        Ok(out)
     }
 
     pub fn verify_show(&self, verify_id: &str) -> Result<VerifyShowResult> {

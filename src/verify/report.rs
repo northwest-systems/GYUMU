@@ -33,6 +33,9 @@ fn push_delta_items(out: &mut String, items: &[DeltaItem]) {
 }
 
 fn push_delta_body(out: &mut String, report: &ReportData) {
+    if let Some(notice) = &report.delta.escalation_notice {
+        out.push_str(&format!("> **停止・人間確認が必要**: {notice}\n\n"));
+    }
     out.push_str("### 不足（追加が必要）\n\n");
     push_delta_items(out, &report.delta.missing);
     out.push('\n');
@@ -57,11 +60,16 @@ fn push_delta_body(out: &mut String, report: &ReportData) {
 
 pub fn render_delta_markdown(report: &ReportData) -> String {
     let mut out = String::new();
+    let attempt_label = if report.delta.attempt > 0 {
+        format!(" / attempt {}", report.delta.attempt)
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "# GYUMU Fidelity Delta ({}) - `{}`\n\n",
-        report.summary.result, report.verify_id
+        "# GYUMU Fidelity Delta ({}{}) - `{}`\n\n",
+        report.summary.result, attempt_label, report.verify_id
     ));
-    if !report.delta.has_gaps() {
+    if report.summary.result == "PASS" && !report.delta.has_gaps() {
         out.push_str("- 追加・削除が必要な差分はありません（PASS）。\n");
         if !report.delta.keep_satisfied.is_empty() {
             out.push_str(&format!(

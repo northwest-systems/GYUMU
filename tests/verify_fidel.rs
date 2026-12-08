@@ -616,7 +616,7 @@ fn ttj_2_0_0_verify_and_finish_registers_artifact_and_proposal_findings() {
         .verify_submit(VerifySubmitRequest {
             verify_id: begun.verify_id.clone(),
             review_file: rev_path,
-            caller_individual_id: Some(rev_id),
+            caller_individual_id: Some(rev_id.clone()),
             caller_generation: Some(1),
             allow_operator_review: false,
             operator_label: None,
@@ -828,7 +828,7 @@ fn verify_amend_preserves_history_invalidates_prior_pass_and_passes_after_rechec
         .verify_submit(VerifySubmitRequest {
             verify_id: begun.verify_id.clone(),
             review_file: rev_path,
-            caller_individual_id: Some(rev_id),
+            caller_individual_id: Some(rev_id.clone()),
             caller_generation: Some(1),
             allow_operator_review: false,
             operator_label: None,
@@ -952,7 +952,7 @@ fn verify_delta_surfaces_only_missing_excess_and_keep_satisfied() {
         .verify_submit(VerifySubmitRequest {
             verify_id: begun.verify_id.clone(),
             review_file: rev_path,
-            caller_individual_id: Some(rev_id),
+            caller_individual_id: Some(rev_id.clone()),
             caller_generation: Some(1),
             allow_operator_review: false,
             operator_label: None,
@@ -990,4 +990,83 @@ fn verify_delta_surfaces_only_missing_excess_and_keep_satisfied() {
         }),
         "expected delta summary in verify_result message: {msgs:?}"
     );
+
+    // Second collect + identical FAIL delta triggers mechanical escalation banner and verify_wait returns delta
+    fs::write(repo.join("src/target.rs"), "pub fn value() -> i32 { 56 }\n").unwrap();
+    let col2 = rt.verify_collect(&begun.verify_id, &[]).unwrap();
+    let bundle2 = read_bundle(Path::new(&col2.bundle_path)).unwrap();
+    let diffs2 = &bundle2.snapshot.as_ref().unwrap().diffs;
+    let target_diff2 = &diffs2
+        .iter()
+        .find(|d| d.path == "src/target.rs")
+        .unwrap()
+        .id;
+    let unwanted_diff2 = &diffs2
+        .iter()
+        .find(|d| d.path == "src/unwanted.rs")
+        .unwrap()
+        .id;
+    let rev_path2 = tmp.path().join("delta-review-2.json");
+    fs::write(
+        &rev_path2,
+        serde_json::to_string_pretty(&json!({
+            "snapshot": col2.snapshot_hash,
+            "expected": [
+                {"id": "E-001", "verdict": "satisfied", "actual_ids": ["A-001"]},
+                {"id": "E-002", "verdict": "missing", "actual_ids": [], "reason": "still missing"}
+            ],
+            "actual": [
+                {
+                    "id": "A-001",
+                    "description": "Updated src/target.rs",
+                    "evidence": [target_diff2],
+                    "expected_ids": ["E-001"],
+                    "basis": "E-001",
+                    "verdict": "authorized"
+                },
+                {
+                    "id": "A-002",
+                    "description": "Unrequested src/unwanted.rs",
+                    "evidence": [unwanted_diff2],
+                    "expected_ids": [],
+                    "basis": null,
+                    "verdict": "unauthorized"
+                }
+            ],
+            "proposals": [],
+            "findings": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let checked2 = rt
+        .verify_submit(VerifySubmitRequest {
+            verify_id: begun.verify_id.clone(),
+            review_file: rev_path2,
+            caller_individual_id: Some(rev_id.clone()),
+            caller_generation: Some(1),
+            allow_operator_review: false,
+            operator_label: None,
+        })
+        .unwrap();
+    assert!(!checked2.passed);
+    assert!(checked2.report.delta.repeated_delta);
+    assert!(checked2.report.delta.escalation_notice.is_some());
+
+    // verify_wait on FAIL returns compact delta markdown (not full Comparison table)
+    let waited = rt.verify_wait(&begun.verify_id, 1, true).unwrap();
+    let wait_md = waited.report_markdown.unwrap();
+    assert!(wait_md.contains("停止・人間確認が必要"), "{wait_md}");
+    assert!(!wait_md.contains("## Comparison"), "{wait_md}");
+
+    // verify_list exposes summary & escalation notice for UI table API
+    let listed = rt.verify_list(10).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].row.verify_id, begun.verify_id);
+    assert_eq!(listed[0].attempts, 2);
+    assert!(listed[0].escalation_notice.is_some());
+
+    // Canceled verification rejects collect
+    rt.verify_cancel(&begun.verify_id, Some("stop")).unwrap();
+    assert!(rt.verify_collect(&begun.verify_id, &[]).is_err());
 }

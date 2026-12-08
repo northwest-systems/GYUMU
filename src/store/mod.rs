@@ -1161,6 +1161,21 @@ impl RuntimeStore {
             .map_err(Into::into)
     }
 
+    pub fn list_verifications(&self, limit: usize) -> Result<Vec<VerificationRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT verify_id, work_scope, work_ref_backend, work_ref_id,
+                    implementer_id, implementer_generation, reviewer_id, reviewer_generation,
+                    status, snapshot_hash, bundle_path, created_at, updated_at
+             FROM verifications ORDER BY updated_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_verification)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn list_verifications_by_scope(&self, scope: &WorkScopeId) -> Result<Vec<VerificationRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT verify_id, work_scope, work_ref_backend, work_ref_id,
