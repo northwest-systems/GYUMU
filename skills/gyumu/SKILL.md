@@ -86,3 +86,19 @@ gyumu slots sync --json
 gyumu slots context finish --evidence evidence.json
 gyumu slots context block --reason-file reason.md --unblock "認証トークン設定後に再開"
 ```
+
+## 8. 忠実性検証（FIDEL 統合 `gyumu verify`）
+
+`fidelity_gate = require`（または任意検証）時は `finish` 前に実行する。並走時は `--path`（未指定は `WorkContext.paths` 自動継承）で範囲を限定する。
+
+- **事前定義**: 外部挙動・スコープ/除外・境界条件・既存仕様変更に曖昧さがあれば推測せず 1 ターンに番号付きで人間へ質問して解消し、計画（Expected・`--path`・除外・確認方法）の承認を得てから `verify begin` で固定する。
+- **最小差分修正とループ防止**: FAIL 時は `gyumu verify show "$VERIFY_ID" --format delta` の不足・過剰のみ修正し充足済みには触れない。解釈ズレ・同一差分再発・自動手戻り 2 回超過（停止警告表示時含む）はループせず停止し Required Delta を人間へ提示して判断を仰ぐ。
+
+```bash
+VERIFY_ID=$(gyumu verify begin --path src/target.rs)
+# 途中追加・変更: gyumu verify amend "$VERIFY_ID" --instruction /tmp/amend.md --expected /tmp/amend-exp.json --supersede E-001 --path src/extra.rs --json
+gyumu verify collect "$VERIFY_ID" --json
+gyumu verify review "$VERIFY_ID" --wait --json          # 独立Reviewer起動→待機→自動後片付け（FAIL時はdelta返却）
+gyumu verify submit "$VERIFY_ID" --review /path/review.json --format delta
+gyumu verify show "$VERIFY_ID" --format delta           # 全文は --format markdown、中止は gyumu verify cancel
+```

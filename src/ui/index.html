@@ -611,6 +611,23 @@ dialog#secretary-panel[open] {
 .mermaid-diagram svg { display: block; }
 .wb-preview { width: 100%; height: clamp(300px, 62vh, 850px); border: var(--border-w) solid var(--line); background: #090F18; }
 .wb-usage-meters { display: grid; gap: 12px; }
+.vf-wrap { display: grid; gap: 12px; min-width: min(760px, 84vw); max-height: 74vh; overflow-y: auto; }
+.vf-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.vf-list button[aria-pressed="true"] { border-color: var(--glow-core); }
+.vf-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.vf-pill { display: inline-block; padding: 1px 8px; border: var(--border-w) solid var(--line); font-family: var(--mono); font-size: 11px; }
+.vf-pill.pass { color: #7ee787; border-color: #2e7d32; }
+.vf-pill.fail { color: #ff9a9f; border-color: #b71c1c; }
+.vf-pill.warn { color: #ffcf85; border-color: #9e6a03; }
+.vf-alert { padding: 8px 10px; border: var(--border-w) solid #b71c1c; background: rgba(183, 28, 28, 0.16); color: #ffb3b8; }
+.vf-delta { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.vf-card { padding: 8px 10px; border: var(--border-w) solid var(--line); background: var(--surface); }
+.vf-card h3 { margin: 0 0 6px; font-size: 12px; }
+.vf-card ul { margin: 0; padding-left: 16px; font-size: 12px; }
+.vf-table-wrap { overflow-x: auto; }
+.vf-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.vf-table :is(th, td) { padding: 6px 8px; border: var(--border-w) solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.vf-table th { background: var(--surface); white-space: nowrap; }
 @media (max-width: 720px) {
   .wb-layout { grid-template-columns: minmax(0, 1fr); }
   .wb-tree { max-height: 190px; }
@@ -632,6 +649,7 @@ dialog#secretary-panel[open] {
       <div class="search-results" id="search-results" aria-label="検索結果" hidden></div>
     </div>
     <div class="header-actions">
+      <button type="button" class="icon-button" id="verifications-btn" data-icon="verify" data-action="verifications" data-tip="忠実性検証（表を表示）" aria-label="忠実性検証（表を表示）"></button>
       <button type="button" class="icon-button" id="notification" data-icon="bell" data-action="notifications" data-tip="OSC 7501 通知" aria-label="OSC 7501 通知"></button>
       <button type="button" class="icon-button" id="motion-toggle" data-icon="switch" data-action="motion" role="switch" aria-checked="false" data-tip="モーション軽減を切替" aria-label="モーション軽減を切替"></button>
       <div class="window-controls" aria-label="ウインドウ操作">
@@ -2112,6 +2130,7 @@ const utilityIcons = {
   folder: '<path d="M1.5 4h5l1.5 1.5h6.5V13h-13z"/>',
   file: '<path d="M3.5 1.5h6L13 5v9.5H3.5zM9.5 1.5V5H13m-7 3h4.5M6 11h4.5"/>',
   bell: '<path d="M2 11.5 3.5 9.5V6a4.5 4.5 0 0 1 9 0v3.5l1.5 2zM6 14h4"/>',
+  verify: '<path d="M8 1.5 13.5 3.5v4.5c0 3.2-2.2 5.4-5.5 6.5C4.7 13.4 2.5 11.2 2.5 8V3.5z"/><path d="m5.5 8 1.8 1.8 3.2-3.6"/>',
   nametag: '<path d="M1.5 2.5h13v11h-13zM3.5 11V9.5h4V11M9.5 6H12m-2.5 3H12"/><circle cx="5.5" cy="6.5" r="1.25"/>',
   user: '<circle cx="8" cy="4.5" r="2.5"/><path d="M2.5 14v-1a5.5 5.5 0 0 1 11 0v1z"/>',
   switch: '<path d="M1.5 4.5h13v7h-13z"/><path class="switch-thumb" d="M3 6.5h3v3H3z"/>',
@@ -4645,6 +4664,62 @@ function enterTeam(teamId, id, view = "chat") {
   render(`[data-action="${target}"][aria-pressed="true"]`);
 }
 
+function verifyPillClass(value) {
+  const s = String(value || "").toLowerCase();
+  if (s === "pass" || s === "passed") return "pass";
+  if (s === "fail" || s === "failed" || s === "missing" || s === "unauthorized") return "fail";
+  if (s === "stale" || s === "unverified" || s === "reviewing") return "warn";
+  return "";
+}
+
+async function renderVerificationModal(items, selectedId) {
+  const detail = await request(`/api/verifications/${encodeURIComponent(selectedId)}`);
+  const selector = items.map(it => {
+    const id = it.row.verify_id;
+    const status = it.row.status || "";
+    const active = id === selectedId;
+    return `<button type="button" data-action="verify-select" data-id="${escape(id)}" aria-pressed="${active}">${escape(id)} <span class="vf-pill ${verifyPillClass(status)}">${escape(status.toUpperCase())}</span></button>`;
+  }).join("");
+  const report = detail?.report;
+  const row = detail?.row || {};
+  const meta = [
+    `<span class="vf-pill ${verifyPillClass(row.status)}">Status: ${escape(String(row.status || "").toUpperCase())}</span>`,
+    row.implementer_id ? `<span class="vf-pill">Impl: ${escape(row.implementer_id)}</span>` : "",
+    row.reviewer_id ? `<span class="vf-pill">Rev: ${escape(row.reviewer_id)}</span>` : "",
+    detail?.live_stale ? '<span class="vf-pill warn">STALE（再収集が必要）</span>' : "",
+    report?.delta?.attempt ? `<span class="vf-pill">Attempt: ${escape(String(report.delta.attempt))}</span>` : ""
+  ].filter(Boolean).join("");
+
+  let bodyHtml = `<div class="vf-wrap"><div class="vf-list" role="tablist" aria-label="検証一覧">${selector}</div><div class="vf-meta">${meta}</div>`;
+  if (!report) {
+    bodyHtml += '<p class="muted">まだレビュー結果が提出されていません。</p></div>';
+    openModal("忠実性検証（FIDEL）", bodyHtml);
+    return;
+  }
+  const delta = report.delta || {};
+  if (delta.escalation_notice) {
+    bodyHtml += `<div class="vf-alert"><strong>停止・人間確認が必要:</strong> ${escape(delta.escalation_notice)}</div>`;
+  }
+  const renderCard = (title, list) => {
+    const rows = Array.isArray(list) ? list : [];
+    const inner = rows.length
+      ? `<ul>${rows.map(item => `<li><code>${escape(item.id)}</code>: ${escape(item.summary)}${item.files?.length ? ` [${escape(item.files.join(", "))}]` : ""}${item.reason ? `<br><span class="muted">${escape(item.reason)}</span>` : ""}</li>`).join("")}</ul>`
+      : '<p class="small muted">なし</p>';
+    return `<div class="vf-card"><h3>${escape(title)}</h3>${inner}</div>`;
+  };
+  bodyHtml += `<div class="vf-delta">${renderCard("不足（追加が必要）", delta.missing)}${renderCard("過剰（削除・Proposal・amend）", delta.excess)}${delta.unresolved?.length ? renderCard("未確定・手続き不備", delta.unresolved) : ""}<div class="vf-card"><h3>充足済み（変更不要）</h3><p class="small">${delta.keep_satisfied?.length ? escape(delta.keep_satisfied.join(", ")) : "なし"}</p></div></div>`;
+
+  const comparison = Array.isArray(report.comparison) ? report.comparison : [];
+  if (comparison.length) {
+    bodyHtml += `<div class="vf-table-wrap"><table class="vf-table"><thead><tr><th>Expected</th><th>Actual</th><th>Proposal</th><th>Verdict</th></tr></thead><tbody>${comparison.map(r => `<tr><td>${escape(r.expected)}</td><td>${escape(r.actual)}</td><td>${escape(r.proposal)}</td><td><span class="vf-pill ${verifyPillClass(r.verdict)}">${escape(r.verdict)}</span></td></tr>`).join("")}</tbody></table></div>`;
+  }
+  if (Array.isArray(report.amendments) && report.amendments.length) {
+    bodyHtml += `<details><summary class="small">途中改訂履歴（${report.amendments.length} 件）</summary><ul>${report.amendments.map(a => `<li><code>${escape(a.id)}</code>: ${escape(a.instruction)}</li>`).join("")}</ul></details>`;
+  }
+  bodyHtml += "</div>";
+  openModal("忠実性検証（FIDEL）", bodyHtml);
+}
+
 const handlers = {
   "open-workbench": ({ team }) => enterWorkbench(team),
   "usage-open": () => {
@@ -4709,6 +4784,30 @@ const handlers = {
     savePreferences();
     renderChrome();
     refreshTooltip();
+  },
+  "verifications": async () => {
+    openModal("忠実性検証（FIDEL）", '<p class="muted">読み込み中…</p>');
+    try {
+      const data = await request("/api/verifications");
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (!items.length) {
+        openModal("忠実性検証（FIDEL）", '<p class="muted">検証履歴はまだありません。`gyumu verify begin` で開始できます。</p>');
+        return;
+      }
+      await renderVerificationModal(items, items[0].row.verify_id);
+    } catch (error) {
+      openModal("忠実性検証（FIDEL）", `<p class="muted">${escape(error.message || "取得に失敗しました")}</p>`);
+    }
+  },
+  "verify-select": async ({ id }) => {
+    if (!id) return;
+    try {
+      const data = await request("/api/verifications");
+      const items = Array.isArray(data?.items) ? data.items : [];
+      await renderVerificationModal(items, id);
+    } catch (error) {
+      reportError(error);
+    }
   },
   "notifications": () => {
     const notification = (id, label, attributes) => {

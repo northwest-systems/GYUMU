@@ -98,6 +98,21 @@ impl Default for LimitsConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FidelityGate {
+    #[default]
+    Off,
+    Warn,
+    Require,
+}
+
+impl FidelityGate {
+    pub fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyConfig {
     #[serde(default = "default_true")]
@@ -120,6 +135,8 @@ pub struct PolicyConfig {
     pub allow_automatic_memory_promotion: bool,
     #[serde(default)]
     pub allow_background_unattended: bool,
+    #[serde(default, skip_serializing_if = "FidelityGate::is_off")]
+    pub fidelity_gate: FidelityGate,
 }
 
 impl Default for PolicyConfig {
@@ -135,6 +152,7 @@ impl Default for PolicyConfig {
             allow_memory_candidates: true,
             allow_automatic_memory_promotion: false,
             allow_background_unattended: false,
+            fidelity_gate: FidelityGate::Off,
         }
     }
 }

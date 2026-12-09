@@ -143,6 +143,7 @@ impl FinishRequest {
             summary: self.summary.clone(),
             evidence: self.evidence.clone(),
             artifact_refs: self.artifact_refs.clone(),
+            evidence_artifacts: Vec::new(),
         }
     }
 }
@@ -152,6 +153,8 @@ pub struct BlockRequest {
     pub operation_id: Option<OperationId>,
     pub reason: String,
     pub unblock_condition: Option<String>,
+    #[serde(default)]
+    pub block: Option<String>,
 }
 
 impl BlockRequest {
@@ -159,6 +162,7 @@ impl BlockRequest {
         BlockerReport {
             reason: self.reason.clone(),
             unblock_condition: self.unblock_condition.clone(),
+            block: self.block.clone(),
         }
     }
 }

@@ -35,6 +35,12 @@ pub struct WorkContext {
     pub objective: String,
     pub criteria: Vec<String>,
     pub constraints: Vec<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     pub artifact_refs: Vec<String>,
     pub knowledge_refs: Vec<String>,
     pub work_state: WorkState,
@@ -52,6 +58,12 @@ pub struct SetWorkRequest {
     #[serde(default)]
     pub constraints: Vec<String>,
     #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default)]
     pub artifact_refs: Vec<String>,
     #[serde(default)]
     pub knowledge_refs: Vec<String>,
@@ -66,6 +78,12 @@ pub struct SuccessorRequest {
     #[serde(default)]
     pub constraints: Vec<String>,
     #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(default)]
     pub artifact_refs: Vec<String>,
     #[serde(default)]
     pub knowledge_refs: Vec<String>,
@@ -78,12 +96,16 @@ pub struct Outcome {
     pub evidence: Vec<String>,
     #[serde(default)]
     pub artifact_refs: Vec<String>,
+    #[serde(default)]
+    pub evidence_artifacts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlockerReport {
     pub reason: String,
     pub unblock_condition: Option<String>,
+    #[serde(default)]
+    pub block: Option<String>,
 }
 
 /// Ticket-level convergence view across independent sessions sharing a work_scope.
@@ -183,6 +205,31 @@ pub trait ContextManager {
     ) -> Result<()>;
 
     fn collect_scope(&self, scope: &WorkScopeId) -> Result<ScopeCollection>;
+
+    /// Register a verification report artifact in the backend (returns backend artifact ID when supported).
+    fn record_verification_artifact(
+        &self,
+        _work: &WorkRef,
+        _title: &str,
+        _uri: &str,
+        _summary: &str,
+        _operation: &OperationId,
+    ) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Report a Finding (`issue` or `proposal`) in the backend (returns backend finding ID when supported).
+    fn report_finding(
+        &self,
+        _work: &WorkRef,
+        _kind: &str,
+        _summary: &str,
+        _detail: Option<&str>,
+        _paths: &[String],
+        _operation: &OperationId,
+    ) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -12,3 +12,4 @@ pub mod store;
 pub mod terminal;
 mod ui;
 pub mod update;
+pub mod verify;

@@ -782,6 +782,35 @@ fn handle(
     }
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/shells") => return Ok(Some(Response::json("200 OK", pty_hub.shells()))),
+        ("GET", "/api/verifications") => {
+            let (project, data) = {
+                let s = settings.lock().unwrap();
+                (s.project.clone(), s.data.clone())
+            };
+            let items = match crate::runtime::GyumuRuntime::open(&project, Some(&data)) {
+                Ok(rt) => rt.verify_list(50).map_err(error_response)?,
+                Err(_) => Vec::new(),
+            };
+            return Ok(Some(Response::json("200 OK", json!({ "items": items }))));
+        }
+        ("GET", p) if p.starts_with("/api/verifications/") => {
+            let verify_id = p.trim_start_matches("/api/verifications/");
+            if verify_id.is_empty()
+                || !verify_id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err(bad());
+            }
+            let (project, data) = {
+                let s = settings.lock().unwrap();
+                (s.project.clone(), s.data.clone())
+            };
+            let rt = crate::runtime::GyumuRuntime::open(&project, Some(&data))
+                .map_err(error_response)?;
+            let shown = rt.verify_show(verify_id).map_err(error_response)?;
+            return Ok(Some(Response::json("200 OK", json!(shown))));
+        }
         ("GET", "/api/providers/models") => {
             return Ok(Some(Response::json("200 OK", models::discover())));
         }

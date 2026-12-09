@@ -13,7 +13,11 @@ use crate::lifecycle::{
     BlockRequest, FinishRequest, RebirthRequest, SplitRequest, StartLlmRequest, StartShellRequest,
 };
 use crate::memory::{MemoryStatus, ProposeMemoryRequest};
-use crate::runtime::GyumuRuntime;
+use crate::runtime::{
+    GyumuRuntime, VerifyAmendRequest, VerifyBeginRequest, VerifyReviewRequest, VerifySubmitRequest,
+    render_verification_report_json,
+};
+use crate::verify::{ProposalItem, report as verify_report};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -220,6 +224,11 @@ pub enum Commands {
         #[command(subcommand)]
         action: SlotsAction,
     },
+    /// Integrated FIDEL fidelity verification (begin / amend / collect / review / submit / wait / show / cancel)
+    Verify {
+        #[command(subcommand)]
+        action: VerifyAction,
+    },
     /// Spawn a new independent LLM session (no parent/child linkage)
     Split {
         #[arg(long)]
@@ -374,6 +383,138 @@ pub struct MsgSendArgs {
 #[derive(Debug, Subcommand)]
 pub enum TerminalAction {
     Close { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VerifyAction {
+    /// Fix instruction, expected items, and scoped baseline before work
+    Begin {
+        /// Implementer individual ID (omitted when called inside a managed session)
+        #[arg(long)]
+        id: Option<String>,
+        /// Target Git scope path (file or directory, repeatable; defaults to WorkContext.paths)
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// Optional verbatim instruction file (supplementing or replacing WorkContext)
+        #[arg(long)]
+        instruction: Option<PathBuf>,
+        /// Optional expected.json file (defaults to deriving from bound WorkContext)
+        #[arg(long)]
+        expected: Option<PathBuf>,
+        /// Official specification file(s) to snapshot (repeatable)
+        #[arg(long = "spec")]
+        specs: Vec<PathBuf>,
+        /// Non-Git text artifact(s) to track (repeatable)
+        #[arg(long = "artifact")]
+        artifacts: Vec<String>,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append a user-directed mid-work requirement addition or change without overwriting history
+    Amend {
+        verify_id: String,
+        /// Verbatim user amendment/addition instruction file (required)
+        #[arg(long)]
+        instruction: PathBuf,
+        /// Additional expected.json items (IDs must be new and unique)
+        #[arg(long)]
+        expected: Option<PathBuf>,
+        /// Mark an active Expected ID as superseded by this amendment (repeatable)
+        #[arg(long = "supersede")]
+        supersedes: Vec<String>,
+        /// Expand Git --path scope for scoped verifications (repeatable)
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// Additional official specification file(s) to snapshot (repeatable)
+        #[arg(long = "spec")]
+        specs: Vec<PathBuf>,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Collect scoped Git diffs and text artifacts into a verifiable snapshot
+    Collect {
+        verify_id: String,
+        /// Additional text artifact(s) to include (repeatable)
+        #[arg(long = "artifact")]
+        artifacts: Vec<String>,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Launch an independent read-only Reviewer session (optionally waiting & auto-cleaning up)
+    Review {
+        verify_id: String,
+        /// Override Reviewer provider (codex / claude / agy / mock)
+        #[arg(long)]
+        provider: Option<String>,
+        /// Override Reviewer profile
+        #[arg(long)]
+        profile: Option<String>,
+        /// Optional JSON file containing unimplemented proposals (array of {description, reason})
+        #[arg(long)]
+        proposals: Option<PathBuf>,
+        /// Wait until Reviewer submits a verdict
+        #[arg(long)]
+        wait: bool,
+        /// Wait timeout in seconds when --wait is set
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
+        /// Keep the Reviewer session running after completion instead of auto-cleaning it up
+        #[arg(long)]
+        keep_reviewer: bool,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Submit Reviewer verdict (enforces session separation via GYUMU_LEASE_TOKEN)
+    Submit {
+        verify_id: String,
+        /// Reviewer JSON file path
+        #[arg(long)]
+        review: PathBuf,
+        /// Allow an external human operator outside a Reviewer session lease to submit
+        #[arg(long)]
+        allow_operator_review: bool,
+        /// Optional reviewer label when --allow-operator-review is set
+        #[arg(long)]
+        reviewer_label: Option<String>,
+        /// Output format: markdown, delta, or json
+        #[arg(long, default_value = "markdown")]
+        format: String,
+        /// Output JSON summary
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wait for an active verification to reach a terminal verdict
+    Wait {
+        verify_id: String,
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
+        /// Keep Reviewer session running instead of auto-cleaning up
+        #[arg(long)]
+        keep_reviewer: bool,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show verification status, live staleness, and report
+    Show {
+        verify_id: String,
+        /// Output format: markdown, delta, or json
+        #[arg(long, default_value = "markdown")]
+        format: String,
+        /// Output full JSON payload
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cancel a verification and clean up any running Reviewer session
+    Cancel {
+        verify_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1185,6 +1326,7 @@ pub fn run() -> Result<()> {
             as_json,
         )?,
         Commands::Slots { action } => run_slots(&rt, action)?,
+        Commands::Verify { action } => run_verify(&rt, action)?,
         Commands::InternalTransition { operation_id } => {
             let op_id = OperationId::parse(operation_id)?;
             // Small grace period so parent AI process sees the rebirth acceptance response.
@@ -1500,11 +1642,213 @@ fn run_slots(rt: &GyumuRuntime, action: SlotsAction) -> Result<()> {
                     operation_id: operation_id.map(OperationId::parse).transpose()?,
                     reason,
                     unblock_condition: unblock,
+                    block: None,
                 };
                 rt.block_context(&ind_id, req)?;
                 println!("Marked work as Blocked for {ind_id}.");
             }
         },
+    }
+    Ok(())
+}
+
+fn run_verify(rt: &GyumuRuntime, action: VerifyAction) -> Result<()> {
+    match action {
+        VerifyAction::Begin {
+            id,
+            paths,
+            instruction,
+            expected,
+            specs,
+            artifacts,
+            json: as_json,
+        } => {
+            let impl_id = resolve_target_individual(rt, id)?;
+            let res = rt.verify_begin(VerifyBeginRequest {
+                implementer_id: impl_id,
+                scope_paths: paths,
+                instruction_file: instruction,
+                instruction_text: None,
+                expected_file: expected,
+                spec_files: specs,
+                artifact_paths: artifacts,
+                workdir_override: None,
+            })?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!("{}", res.verify_id);
+            }
+        }
+        VerifyAction::Amend {
+            verify_id,
+            instruction,
+            expected,
+            supersedes,
+            paths,
+            specs,
+            json: as_json,
+        } => {
+            let res = rt.verify_amend(VerifyAmendRequest {
+                verify_id,
+                instruction_file: Some(instruction),
+                instruction_text: None,
+                expected_file: expected,
+                supersede_ids: supersedes,
+                scope_paths: paths,
+                spec_files: specs,
+            })?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "Amended {} ({}): active_expected={}, superseded={}",
+                    res.verify_id,
+                    res.amendment_id,
+                    res.active_expected,
+                    res.superseded.len()
+                );
+            }
+        }
+        VerifyAction::Collect {
+            verify_id,
+            artifacts,
+            json: as_json,
+        } => {
+            let res = rt.verify_collect(&verify_id, &artifacts)?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "Collected {} (snapshot={}, diffs={}, artifacts={}, unverified={})",
+                    res.verify_id, res.snapshot_hash, res.diffs, res.artifacts, res.unverified
+                );
+            }
+        }
+        VerifyAction::Review {
+            verify_id,
+            provider,
+            profile,
+            proposals,
+            wait,
+            timeout,
+            keep_reviewer,
+            json: as_json,
+        } => {
+            let proposals: Vec<ProposalItem> = match proposals {
+                Some(path) => serde_json::from_str(&fs::read_to_string(&path)?)?,
+                None => Vec::new(),
+            };
+            let res = rt.verify_review(VerifyReviewRequest {
+                verify_id,
+                provider: provider.as_deref().map(ProviderKind::parse).transpose()?,
+                profile: profile.map(ProfileId::parse).transpose()?,
+                proposals,
+                wait,
+                timeout_secs: timeout,
+                keep_reviewer,
+            })?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "Verification {}: status={} reviewer={}",
+                    res.verify_id,
+                    res.status.as_str(),
+                    res.reviewer_id
+                );
+                if let Some(md) = &res.report_markdown {
+                    print!("{md}");
+                }
+            }
+        }
+        VerifyAction::Submit {
+            verify_id,
+            review,
+            allow_operator_review,
+            reviewer_label,
+            format,
+            json: as_json,
+        } => {
+            let caller = rt.resolve_caller_from_env(true).ok();
+            let res = rt.verify_submit(VerifySubmitRequest {
+                verify_id,
+                review_file: review,
+                caller_individual_id: caller.as_ref().map(|c| c.individual_id.clone()),
+                caller_generation: caller.as_ref().map(|c| c.generation),
+                allow_operator_review,
+                operator_label: reviewer_label,
+            })?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else if format == "json" {
+                print!("{}", render_verification_report_json(&res.report)?);
+            } else if format == "delta" {
+                print!("{}", verify_report::render_delta_markdown(&res.report));
+            } else {
+                print!("{}", res.report_markdown);
+            }
+            if !res.passed {
+                return Err(GyumuError::Conflict(format!(
+                    "verification '{}' did not pass (status={})",
+                    res.verify_id,
+                    res.status.as_str()
+                )));
+            }
+        }
+        VerifyAction::Wait {
+            verify_id,
+            timeout,
+            keep_reviewer,
+            json: as_json,
+        } => {
+            let res = rt.verify_wait(&verify_id, timeout, keep_reviewer)?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "Verification {}: status={} timed_out={}",
+                    res.verify_id,
+                    res.status.as_str(),
+                    res.timed_out
+                );
+                if let Some(md) = &res.report_markdown {
+                    print!("{md}");
+                }
+            }
+        }
+        VerifyAction::Show {
+            verify_id,
+            format,
+            json: as_json,
+        } => {
+            let res = rt.verify_show(&verify_id)?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else if format == "json"
+                && let Some(report) = &res.report
+            {
+                print!("{}", render_verification_report_json(report)?);
+            } else if format == "delta"
+                && let Some(report) = &res.report
+            {
+                print!("{}", verify_report::render_delta_markdown(report));
+            } else if let Some(md) = &res.report_markdown {
+                print!("{md}");
+            } else {
+                println!(
+                    "Verification {}: status={} live_stale={:?} bundle={}",
+                    res.row.verify_id,
+                    res.row.status.as_str(),
+                    res.live_stale,
+                    res.row.bundle_path
+                );
+            }
+        }
+        VerifyAction::Cancel { verify_id, reason } => {
+            rt.verify_cancel(&verify_id, reason.as_deref())?;
+            println!("Canceled verification {verify_id}.");
+        }
     }
     Ok(())
 }

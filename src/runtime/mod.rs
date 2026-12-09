@@ -1,3 +1,6 @@
+mod verify;
+pub use verify::*;
+
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -466,6 +469,9 @@ impl GyumuRuntime {
                         objective: work.objective,
                         criteria: work.criteria,
                         constraints: work.constraints,
+                        paths: work.paths,
+                        exclusions: work.exclusions,
+                        instructions: work.instructions,
                         artifact_refs: work.artifact_refs,
                         knowledge_refs: work.knowledge_refs,
                     },
@@ -940,6 +946,9 @@ impl GyumuRuntime {
                 objective: req.work.objective,
                 criteria: req.work.criteria,
                 constraints: req.work.constraints,
+                paths: Vec::new(),
+                exclusions: Vec::new(),
+                instructions: None,
                 artifact_refs: req.context_refs.clone(),
                 knowledge_refs: Vec::new(),
             }),
@@ -1503,6 +1512,11 @@ impl GyumuRuntime {
                 "no work registered for '{individual_id}'; cannot finish unregistered work"
             ))
         })?;
+        let verified_pass = if req.status.unwrap_or(WorkState::Completed) == WorkState::Completed {
+            self.check_fidelity_gate_for_finish(individual_id, &wref)?
+        } else {
+            None
+        };
         let op_id = req
             .operation_id
             .clone()
@@ -1517,10 +1531,60 @@ impl GyumuRuntime {
             return self.replay_context_mutation(record);
         }
 
-        let result =
-            self.context_manager(Some(&wref))?
-                .report_outcome(&wref, &req.to_outcome(), &op_id);
+        let manager = self.context_manager(Some(&wref))?;
+        let mut outcome = req.to_outcome();
+        if let Some((ref ver_row, ref bundle)) = verified_pass {
+            if !outcome.artifact_refs.contains(&ver_row.bundle_path) {
+                outcome.artifact_refs.push(ver_row.bundle_path.clone());
+            }
+            let summary = bundle
+                .report
+                .as_ref()
+                .map(|r| {
+                    format!(
+                        "FIDEL {} (expected={}, satisfied={}, proposals={})",
+                        r.summary.result,
+                        r.summary.expected,
+                        r.summary.satisfied,
+                        r.summary.proposals
+                    )
+                })
+                .unwrap_or_else(|| format!("FIDEL PASS ({})", ver_row.verify_id));
+            if let Ok(art_op) = OperationId::parse(format!("{}-art-{}", op_id, ver_row.verify_id))
+                && let Ok(Some(art_id)) = manager.record_verification_artifact(
+                    &wref,
+                    &format!("Fidelity Report {}", ver_row.verify_id),
+                    &ver_row.bundle_path,
+                    &summary,
+                    &art_op,
+                )
+            {
+                outcome.evidence_artifacts.push(art_id);
+            }
+        }
+
+        let result = manager.report_outcome(&wref, &outcome, &op_id);
         self.resolve_context_mutation(&op_id, result)?;
+
+        if let Some((ref ver_row, ref bundle)) = verified_pass
+            && let Some(ref review) = bundle.review
+        {
+            for (idx, prop) in review.proposals.iter().enumerate() {
+                if let Ok(fnd_op) =
+                    OperationId::parse(format!("{}-prop-{}-{}", op_id, ver_row.verify_id, idx + 1))
+                {
+                    let detail = (!prop.reason.trim().is_empty()).then_some(prop.reason.as_str());
+                    let _ = manager.report_finding(
+                        &wref,
+                        "proposal",
+                        &prop.description,
+                        detail,
+                        &bundle.work.scope_paths,
+                        &fnd_op,
+                    );
+                }
+            }
+        }
         self.store.record_event(
             Some(individual_id),
             Some(gen_rec.number),
