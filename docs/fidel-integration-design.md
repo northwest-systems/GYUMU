@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS verifications (
 
 ### 3.3 `WorkContext` / `SetWorkRequest` の拡張
 
-[context_manager/mod.rs](file:///C:/Users/INI/orca/projects/no-repo/GYUMU/src/context_manager/mod.rs#L31-L58) の `WorkContext` / `SetWorkRequest` に以下をオプショナル項目として追加する（`#[serde(default)]` で後方互換維持）。
+[context_manager/mod.rs](../src/context_manager/mod.rs) の `WorkContext` / `SetWorkRequest` に以下をオプショナル項目として追加する（`#[serde(default)]` で後方互換維持）。
 
 ```rust
 #[serde(default)]
@@ -137,7 +137,7 @@ pub instructions: Option<String>,
 
 ### 5.2 `gyumu slots context finish` 完了ゲート
 
-`ProfileConfig.policy`（[profile/mod.rs](file:///C:/Users/INI/orca/projects/no-repo/GYUMU/src/profile/mod.rs)）に以下を追加する。
+`ProfileConfig.policy`（[profile/mod.rs](../src/profile/mod.rs)）に以下を追加する。
 
 ```toml
 [policy]
@@ -177,7 +177,7 @@ fidelity_gate = "off" # "off" | "warn" | "require"
 
 ## 7. TTJ 連携（現行 1.2.0 → 次期 2.0.0）
 
-現行の [src/context_manager/ttjcore.rs](file:///C:/Users/INI/orca/projects/no-repo/GYUMU/src/context_manager/ttjcore.rs) は **TTJCore 0.2.2（TTJ/1.2.0）** 向けであるため、2 段階で無理なく接続する。
+現行の [src/context_manager/ttjcore.rs](../src/context_manager/ttjcore.rs) は **TTJCore 0.2.2（TTJ/1.2.0）** 向けであるため、2 段階で無理なく接続する。
 
 | 連携項目 | Phase A（現行 TTJCore 0.2.2 / `local`） | Phase B（TTJCore 0.3.1+ / TTJ 2.0.0 対応時） |
 | --- | --- | --- |
